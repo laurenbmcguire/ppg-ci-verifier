@@ -16,6 +16,17 @@ GUID = r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
 MAX_AGE_SECONDS = 600
 EXPECTED_TIMEZONE = {'Id':11, 'Description':'(UTC-06:00) Central Time (US and Canada)',
                      'Information':{'Bias':360,'StandardBias':0,'DaylightBias':-60}}
+# A Date Only value is stored as midnight in the site's own regional time zone, so the day a crew picked is read in the
+# zone the site itself reports (operations owner, 2026-12-14). Only the exact settings listed here are read; any other
+# zone, or a setting that does not match exactly, is still held.
+PACIFIC_TIMEZONE = {'Id':13, 'Description':'(UTC-08:00) Pacific Time (US and Canada)',
+                    'Information':{'Bias':480,'StandardBias':0,'DaylightBias':-60}}
+SUPPORTED_TIMEZONES = ((EXPECTED_TIMEZONE, 'America/Chicago'), (PACIFIC_TIMEZONE, 'America/Los_Angeles'))
+
+
+def zone_for(evidence):
+    """IANA zone for an exactly matching regional setting, else None."""
+    return next((zone for setting, zone in SUPPORTED_TIMEZONES if evidence == setting), None)
 
 
 def contract_for(site_id, list_id, columns):
@@ -44,7 +55,7 @@ def _timezone_evidence(payload):
     selected['Information']={k:info.get(k) for k in ('Bias','StandardBias','DaylightBias')}
     # Booleans and alternate data types cannot impersonate numeric evidence.
     if type(selected['Id']) is not int or any(type(v) is not int for v in selected['Information'].values()):return None
-    return selected if selected==EXPECTED_TIMEZONE else None
+    return selected if zone_for(selected) else None
 
 
 def _validated_site_url(site_id, url):
@@ -122,10 +133,10 @@ def capture_contract_with_reason(site_id,list_id,columns,opener=None):
         data=payload.get('d',payload) if isinstance(payload,dict) else None
         seen=data.get('Description') if isinstance(data,dict) else None
         if isinstance(seen,str) and seen and len(seen)<=80 and seen.isprintable():
-            return None,f'the site\'s time zone is set to {seen}, not Central Time'
-        return None,'the site\'s time zone is not Central Time or could not be recognised'
+            return None,f'the site\'s time zone is set to {seen}, which is not one this app reads dates in'
+        return None,'the site\'s time zone could not be recognised'
     stamp=datetime.now(timezone.utc)
-    return dict(policy, site_url=site_url, observed_timezone=evidence, captured_at=stamp.isoformat(),
+    return dict(policy, zone=zone_for(evidence), site_url=site_url, observed_timezone=evidence, captured_at=stamp.isoformat(),
                 expires_at=(stamp+timedelta(seconds=MAX_AGE_SECONDS)).isoformat()),None
 
 
@@ -146,9 +157,11 @@ def receipt_contract_current(contract):
     if not isinstance(contract,dict):return False
     columns={'Date':{'id':contract.get('column_id'),'name':'Date','dateTime':{'format':'dateOnly'}}}
     policy=contract_for(contract.get('site_id'),contract.get('list_id'),columns)
-    if not policy or any(contract.get(k)!=v for k,v in policy.items()):return False
+    if not policy or any(contract.get(k)!=v for k,v in policy.items() if k!='zone'):return False
     if not _validated_site_url(contract.get('site_id'),contract.get('site_url')):return False
-    if _timezone_evidence(contract.get('observed_timezone')) is None:return False
+    evidence=_timezone_evidence(contract.get('observed_timezone'))
+    # The zone must be the one the recorded regional setting stands for; a contract cannot name its own.
+    if evidence is None or contract.get('zone')!=zone_for(evidence):return False
     try:
         captured=datetime.fromisoformat(contract['captured_at']);expires=datetime.fromisoformat(contract['expires_at'])
         now=datetime.now(timezone.utc)
@@ -159,4 +172,4 @@ def receipt_contract_current(contract):
 
 def contract_matches(contract,site_id,list_id,columns):
     policy=contract_for(site_id,list_id,columns)
-    return bool(policy and receipt_contract_current(contract) and all(contract.get(k)==v for k,v in policy.items()))
+    return bool(policy and receipt_contract_current(contract) and all(contract.get(k)==v for k,v in policy.items() if k!='zone'))
