@@ -196,3 +196,29 @@ def blank_columns(detail, ctx, add, text_cell):
                     guess, why = m.group(1), f'it is on the {r["sheet"]} tab'
             if guess:
                 add(r['sheet'], text_cell(r, kind), guess, f'{label} is blank. Suggested: {guess} ({why}).', 'Suggested', 'medium')
+    same_identifier(detail, add, text_cell)
+
+
+def same_identifier(detail, add, text_cell):
+    """A blank part number on a row whose identifier appears on other rows of this report that all carry one and the
+    same part number: suggest that part number (operations owner, 2026-12-14). A suggestion only, for a person to
+    accept. Nothing is suggested when the other rows disagree, when the identifier is blank, or from any other report."""
+    def ident(r):
+        return re.sub(r'[^A-Z0-9]', '', str(r['labels'].get('identifier') or '').upper())
+    known = {}
+    for r in detail:
+        key, part = ident(r), str(r['labels'].get('part') or '').strip()
+        if key and part and 'part' in r['labels']:
+            known.setdefault(key, {}).setdefault(part, []).append(r)
+    for r in detail:
+        if 'part' not in r['labels'] or str(r['labels'].get('part') or '').strip():
+            continue
+        parts = known.get(ident(r)) or {}
+        if len(parts) != 1:
+            continue                                   # no other row has it, or the other rows disagree
+        (part, rows), = parts.items()
+        where = rows[0]
+        more = f' and {len(rows) - 1} more' if len(rows) > 1 else ''
+        add(r['sheet'], text_cell(r, 'part'), part,
+            f'Part number is blank. Suggested: {part} (identifier {r["labels"].get("identifier")} has it on {where["sheet"]} row {where["row"]}{more}).',
+            'Suggested', 'medium')
