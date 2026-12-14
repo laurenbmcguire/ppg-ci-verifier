@@ -105,8 +105,10 @@ def day_rows(job, day, schedule, opener=None, *, site_id=None, list_id=None):
     columns = {c['name']:c for c in capture.get('columns',[])}
     if capture.get('site_id') != site_id or capture.get('list_id') != list_id:
         raise BuildError('Source capture identity does not match the selected site and list.')
-    from hosting.source_date_contracts import capture_contract
-    date_contract = capture_contract(site_id,list_id,columns,opener)
+    from hosting import source_date_contracts
+    source_date_contracts.last_gap.set(None)
+    date_contract = source_date_contracts.capture_contract(site_id,list_id,columns,opener)
+    date_gap = source_date_contracts.last_gap.get()
     # The report shows SharePoint as it is. A row whose Date was left blank belongs to no day: it goes in no day's report,
     # gets no date from its entry time, and is counted and named so it is never lost from view. A date that is present
     # but cannot be confirmed still stops the build.
@@ -117,7 +119,9 @@ def day_rows(job, day, schedule, opener=None, *, site_id=None, list_id=None):
             if (it.get('fields') or {}).get(date_field) in (None, ''):
                 undated.append(str(it.get('id')))
                 continue
-            raise BuildError('Source has unconfirmed business dates; no submission-time assignment was invented.')
+            # Say which piece of evidence is missing, so a person knows what to check in SharePoint. Nothing is relaxed.
+            raise BuildError('Source has unconfirmed business dates; no submission-time assignment was invented.'
+                             + (f' Not confirmed because {date_gap}.' if date_gap else ''))
         if business_day != day:
             continue
         fields = it.get('fields') or {}

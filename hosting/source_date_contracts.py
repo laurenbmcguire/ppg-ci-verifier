@@ -90,24 +90,55 @@ def metadata_opener(regional_url, opener=None):
     return open_exact
 
 
-def capture_contract(site_id,list_id,columns,opener=None):
-    """One allowlisted GET, no retries/fallback; reuse the existing photo certificate."""
+def _policy_gap(site_id, list_id, columns):
+    """Why contract_for() has no policy for this source, in plain words. Names metadata only, never values."""
+    field = (columns or {}).get('Date')
+    if not isinstance(field, dict) or field.get('name') != 'Date':
+        return 'the list has no column whose internal name is Date'
+    fmt = (field.get('dateTime') or {}).get('format')
+    if fmt != 'dateOnly':
+        return f'the list\'s Date column is not set to Date Only (SharePoint reports {fmt or "no date format"})'
+    return 'the site, list or Date column identity is not in the expected form'
+
+
+def capture_contract_with_reason(site_id,list_id,columns,opener=None):
+    """(contract, None) or (None, why). Same single allowlisted GET, no retries/fallback, as capture_contract."""
     policy=contract_for(site_id,list_id,columns)
-    if not policy:return None
+    if not policy:return None,_policy_gap(site_id,list_id,columns)
     from hosting import photo_embed
-    if not photo_embed.certificate_ready():return None
+    if not photo_embed.certificate_ready():return None,'the SharePoint certificate is not set up on this server'
+    status,payload=None,None
     try:
         site_url=_site_url(site_id,opener)
-        if not site_url:return None
+        if not site_url:return None,'the site address could not be read from Microsoft Graph'
         regional_url=site_url+'/_api/web/RegionalSettings/TimeZone'
         status,payload=photo_embed._get(regional_url,metadata_opener(regional_url,opener))
         evidence=_timezone_evidence(payload) if status==200 else None
     except (RuntimeError,KeyError,TypeError,ValueError,OSError):
-        return None
-    if not evidence:return None
+        return None,'the site\'s regional settings could not be read'
+    if not evidence:
+        if status!=200:
+            return None,f'SharePoint refused the read of the site\'s regional settings (HTTP {status or "no answer"})'
+        data=payload.get('d',payload) if isinstance(payload,dict) else None
+        seen=data.get('Description') if isinstance(data,dict) else None
+        if isinstance(seen,str) and seen and len(seen)<=80 and seen.isprintable():
+            return None,f'the site\'s time zone is set to {seen}, not Central Time'
+        return None,'the site\'s time zone is not Central Time or could not be recognised'
     stamp=datetime.now(timezone.utc)
     return dict(policy, site_url=site_url, observed_timezone=evidence, captured_at=stamp.isoformat(),
-                expires_at=(stamp+timedelta(seconds=MAX_AGE_SECONDS)).isoformat())
+                expires_at=(stamp+timedelta(seconds=MAX_AGE_SECONDS)).isoformat()),None
+
+
+# Why the most recent capture in this request gave no contract (None when it gave one). Read-only explanation for people.
+import contextvars
+last_gap = contextvars.ContextVar('source_date_last_gap', default=None)
+
+
+def capture_contract(site_id,list_id,columns,opener=None):
+    """One allowlisted GET, no retries/fallback; reuse the existing photo certificate."""
+    contract,gap=capture_contract_with_reason(site_id,list_id,columns,opener)
+    last_gap.set(gap)
+    return contract
 
 
 def receipt_contract_current(contract):
