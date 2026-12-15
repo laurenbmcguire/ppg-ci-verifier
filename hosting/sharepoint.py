@@ -355,6 +355,22 @@ def _item_day(item, schedule=None, columns=None, *, site_id=None, list_id=None, 
     return day if basis in ('business_date', 'business_date_with_time') else None
 
 
+def _undated(items, schedule, columns, identity):
+    """IDs of the rows whose Date was left blank, or None when any row has a date that is present but cannot be confirmed.
+
+    The same rule as the report builder: SharePoint is shown as it is. A row with a blank Date belongs to no day, so it
+    is in no day's comparison and never gets a date from its entry time; it is counted and named instead of refusing
+    every day on the list. A date that is there but cannot be confirmed still stops the read."""
+    field = (identity.get('date_contract') or {}).get('field') or 'Date'
+    blank = []
+    for it in items:
+        if _item_day(it, schedule, columns, **identity) is None:
+            if (it.get('fields') or {}).get(field) not in (None, ''):
+                return None
+            blank.append(str(it.get('id')))
+    return blank
+
+
 def _items_csv(names, items):
     import csv, io
     order = [n for n in names if n not in _SKIP_FIELDS]
@@ -487,14 +503,16 @@ def list_day(job, day, opener=None, schedule=None, *, site_id=None, list_id=None
     identity = dict(site_id=capture.get('site_id'), list_id=capture.get('list_id'))
     from hosting.source_date_contracts import capture_contract
     identity['date_contract'] = capture_contract(identity['site_id'], identity['list_id'], columns, opener)
-    if any(_item_day(it, schedule, columns, **identity) is None for it in items):
+    undated = _undated(items, schedule, columns, identity)
+    if undated is None:
         raise SharePointError('Source includes missing business dates or timestamps without a verified site/list timezone contract. Confirm source date settings before comparison; plain calendar dates remain usable.')
     rows = [it for it in items if _item_day(it, schedule, columns, **identity) == day]
     if not rows:
         return None
     modified = max((it.get('lastModifiedDateTime') or '') for it in rows) or None
     meta = dict(site=site, path=f'list: {lst.get("displayName")}', web_url=lst.get('webUrl'), modified=modified,
-                job=job, day=day, source_kind='list', rows=len(rows), capture=dict(capture,date_contract=identity['date_contract']))
+                job=job, day=day, source_kind='list', rows=len(rows), capture=dict(capture,date_contract=identity['date_contract']),
+                undated=dict(count=len(undated), items=undated[:500]))
     if schedule:
         names, rows, scans = _by_time(names, rows, schedule)
         meta.update(scan_shifts=scans, shift_times=schedule, timeline=timeline(rows, schedule))
@@ -512,7 +530,7 @@ def list_history(job, before_day, limit=10, opener=None, schedule=None, *, site_
     identity = dict(site_id=capture.get('site_id'), list_id=capture.get('list_id'))
     from hosting.source_date_contracts import capture_contract
     identity['date_contract'] = capture_contract(identity['site_id'], identity['list_id'], columns, opener)
-    if any(_item_day(it, schedule, columns, **identity) is None for it in items):
+    if _undated(items, schedule, columns, identity) is None:
         raise SharePointError('History includes records without a confirmed business date or verified site/list timezone contract. Confirm source date settings before selecting history.')
     by_day = {}
     for it in items:
