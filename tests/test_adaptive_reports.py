@@ -60,6 +60,31 @@ class AdaptiveWorkbookTests(unittest.TestCase):
         self.assertEqual(r['release_status'], 'held')
         self.assertEqual(r['internal_check_status'], 'findings')
 
+    def test_source_first_raw_quantity_columns_are_parts_not_rows(self):
+        from hosting.review_summary import quantity_summary
+        def build(wb):
+            ws = wb.active; ws.title = '2nd Shift'
+            ws['A1'] = 'Synthetic shift report'
+            for row in range(2, 15):
+                ws.cell(row, 1, None)
+            ws['A15'] = 'Work date'
+            for i, h in enumerate(['Raw shift', 'Area', 'Part number', 'Identifier', 'Auditor name', 'Inspected',
+                                   'Condition', 'Defects', 'NOK (raw)', 'OK (raw)', 'Comments', 'Reworked'], 2):
+                ws.cell(15, i, h)
+            for i in range(16, 23):
+                ws.append(['2026-12-21', '2', 'Synthetic', 'SYN-PART', f'SYN-{i}', 'Example', 8, 'OK',
+                           None, None, 8, None, None])
+        result = inspect_spreadsheet('synthetic.xlsx', xlsx(build))
+        values = quantity_summary(result['totals'])
+        self.assertEqual(result['record_count'], 7)
+        self.assertEqual(values['inspected'], dict(value=56, partial=False, unit='parts', complete=True))
+        self.assertEqual(values['certified'], dict(value=56, partial=False, unit='parts', complete=True))
+        self.assertEqual(values['rejected'], dict(value=None, partial=False, unit='parts', complete=False))
+        self.assertEqual(result['release_status'], 'held')
+        self.assertEqual(field_for_header('OK (raw)'), 'certified')
+        self.assertEqual(field_for_header('NOK (raw)'), 'rejected')
+        self.assertIsNone(field_for_header('OK raw condition'))
+
     def test_clean_report_has_no_findings(self):
         def build(wb):
             ws = wb.active

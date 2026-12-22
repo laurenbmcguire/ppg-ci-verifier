@@ -71,6 +71,12 @@ def field_for_header(value):
     """Map one header cell to a quantity field, or None. 'Inspected for' and a bare 'Qty' stay unmapped."""
     if not isinstance(value, str):
         return None
+    # The selected source-first report writes the literal numeric audit headers
+    # "OK (raw)" and "NOK (raw)". They are quantities, not status labels.
+    # Recognize these exact spellings without generalizing arbitrary raw fields.
+    raw_quantity = re.fullmatch(r'\s*(N?OK)\s*\(\s*raw\s*\)\s*', value, re.IGNORECASE)
+    if raw_quantity:
+        return 'rejected' if raw_quantity.group(1).lower() == 'nok' else 'certified'
     words = norm(header_text(value)).split()
     if not words or len(words) > 12:
         return None
