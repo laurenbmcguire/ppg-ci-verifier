@@ -221,6 +221,26 @@ class SpreadsheetTests(unittest.TestCase):
             with self.subTest(ordinary=ordinary):
                 self.assertNotIn('external_content', inspect_spreadsheet('test.xlsx', xlsx(extra={'extra.xml': xml})))
 
+    def test_formula_findings_preserve_every_distinct_cell(self):
+        from hosting.spreadsheets import _attach_external
+        sheet = '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><f>HYPERLINK("https://example.invalid/a")</f></c><c r="B1"><f>HYPERLINK("https://example.invalid/b")</f></c><c r="C1"><f>IMAGE(A1)</f></c></row></sheetData></worksheet>'
+        result = inspect_spreadsheet('synthetic.xlsx', xlsx(sheet))
+        self.assertEqual(result['finding_counts']['hyperlink_formula'], 2)
+        self.assertEqual({(f['row'], f['column']) for f in result['findings'] if f['code'] == 'hyperlink_formula'}, {(1, 1), (1, 2)})
+        self.assertEqual({(f['row'], f['column']) for f in result['findings'] if f['code'] == 'web_function_formula'}, {(1, 3)})
+        self.assertEqual(sum(result['finding_counts'].values()), len(result['findings']))
+        # Repeated observations of one exact cell do not increase unique findings.
+        notes = [('hyperlink_formula', 'sheet1', 'A1'), ('hyperlink_formula', 'sheet1', 'A1'), ('hyperlink_formula', 'sheet1', 'B1')]
+        result = _attach_external({}, notes)
+        self.assertEqual(result['finding_counts'], {'hyperlink_formula': 2})
+        self.assertEqual(len(result['findings']), 2)
+        # A genuinely omitted distinct finding still counts and triggers the coverage hold.
+        with patch('hosting.spreadsheets.MAX_FINDINGS', 1):
+            clipped = _attach_external({}, notes)
+        self.assertEqual(clipped['finding_counts'], {'hyperlink_formula': 2})
+        self.assertEqual(len(clipped['findings']), 1)
+        self.assertTrue(clipped['findings_truncated'])
+
     def test_empty_sheets_and_untrusted_dimension(self):
         empty = '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>'
         self.assertEqual(inspect_spreadsheet('empty.xlsx', xlsx(empty))['finding_counts'], {'empty_sheet': 1})

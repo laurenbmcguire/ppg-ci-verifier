@@ -20,7 +20,7 @@ MAX_MEMBERS = 4000
 MAX_RATIO = 200
 MAX_FIELD = 32767
 from hosting.limits import MAX_FINDINGS  # every finding is stored (bounded only against hostile files)
-CHECKER_VERSION = '2026-12-22-raw-quantity-v27'
+CHECKER_VERSION = '2026-12-22-formula-location-v28'
 
 
 class SpreadsheetError(ValueError):
@@ -127,8 +127,14 @@ def _xlsx_rows(raw, notes=None):
                 if not member.filename.lower().endswith(('.xml', '.rels')):
                     continue
                 with archive.open(member) as stream:
-                  for _event, element in ET.iterparse(stream, events=('end',), forbid_dtd=True):
+                  worksheet = member.filename.startswith('xl/worksheets/') and member.filename.endswith('.xml')
+                  cell_ref = None
+                  for event, element in ET.iterparse(stream, events=('start', 'end'), forbid_dtd=True):
                     tag = element.tag.rsplit('}', 1)[-1]
+                    if event == 'start':
+                        if worksheet and tag == 'c':
+                            cell_ref = element.attrib.get('r')
+                        continue
                     if tag == 'Override' and any(t in element.attrib.get('ContentType', '').lower()
                                                  for t in ('macroenabled', 'macrosheet', 'activex')):
                         raise SpreadsheetError('Macros or active content are not supported.')
@@ -165,7 +171,12 @@ def _xlsx_rows(raw, notes=None):
                                 raise SpreadsheetError('Spreadsheet exceeds the cell, row, or column limit.')
                     if tag in ('f', 'definedName'):
                         for flag in formula_flags(element.text or ''):
-                            notes.append((flag, _part_label(member.filename) if tag == 'f' else 'workbook names'))
+                            # Preserve exact formula-cell locations; otherwise different cells on
+                            # the same sheet collapse into one finding and create a false count gap.
+                            notes.append((flag, _part_label(member.filename) if tag == 'f' else 'workbook names',
+                                          cell_ref if worksheet and tag == 'f' else None))
+                    if worksheet and tag == 'c':
+                        cell_ref = None
                     if tag in ('row', 'c', 'v', 'f', 'is', 't', 'si', 'r'):
                         element.clear()
         workbook = load_workbook(io.BytesIO(raw), read_only=True, data_only=False, keep_links=False)
@@ -595,17 +606,18 @@ def _attach_external(result, notes):
         if code == 'external_hyperlink' and where in linked_parts:
             continue   # counted cell by cell below
         row = column = None
-        if code == '_hyperlink_cell':
-            code = 'external_hyperlink'
+        if code == '_hyperlink_cell' or (code.endswith('_formula') and len(note) > 2 and note[2]):
+            if code == '_hyperlink_cell':
+                code = 'external_hyperlink'
             m = re.fullmatch(r'([A-Z]+)([0-9]+)(?::[A-Z]+[0-9]+)?', str(note[2]))
             if m:
                 column = sum((ord(ch) - 64) * 26 ** i for i, ch in enumerate(reversed(m.group(1))))
                 row = int(m.group(2))
         sheet = label_name.get(where, where)
-        counts[code] += 1
         if (code, sheet, row, column) in seen:
             continue
         seen.add((code, sheet, row, column))
+        counts[code] += 1
         if len(result.setdefault('findings', [])) < MAX_FINDINGS:
             result['findings'].append(dict(code=code, sheet=sheet, row=row, column=column))
         else:
