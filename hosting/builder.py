@@ -5,6 +5,7 @@ provisional; missing source mappings are held, never inferred from inactivity.
 """
 import io
 import re
+import zipfile
 from datetime import date, datetime, timedelta
 
 from hosting.adaptive_reports import field_for_header, label_for_header, header_text, norm
@@ -89,7 +90,9 @@ def day_rows(job, day, schedule, opener=None, *, site_id=None, list_id=None):
     if not site_id or not list_id:
         raise BuildError('Build requires the verified site_id and list_id; job number alone is not sufficient.')
     try:
-        data = sharepoint._list_items(job, opener, site_id=site_id, list_id=list_id)
+        # A new build is an explicit capture, not a review of the two-minute
+        # history cache. Late records and corrections must be visible.
+        data = sharepoint._list_items(job, opener, site_id=site_id, list_id=list_id, refresh=True)
     except (sharepoint.SharePointError, sharepoint.SharePointNotFound) as exc:
         raise BuildError(str(exc)) from None
     if not data:
@@ -153,6 +156,27 @@ def readiness(last_scan_iso, now=None, wait=WAIT_MINUTES):
 def file_name(job, day):
     d = date.fromisoformat(day)
     return f'{job} - EOS - {d.month:02d}.{d.day:02d}.{d.year % 100:02d}.xlsx'
+
+
+def _stable_generated_workbook(raw, day):
+    """Normalize only generated workbook packaging, never an uploaded original.
+
+    openpyxl supplies wall-clock ZIP and core-property timestamps: the same
+    report on a later run otherwise receives a new file hash and duplicate
+    review. Report content, including formula caches, stays unchanged.
+    Use the report date rather than inventing a source or capture timestamp;
+    actual capture/build timestamps remain in the separate review receipt.
+    """
+    stamp = (date.fromisoformat(day).isoformat() + 'T00:00:00Z').encode('ascii')
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(raw)) as src, zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as dest:
+        for name in sorted(src.namelist()):
+            content = src.read(name)
+            if name == 'docProps/core.xml':
+                content = re.sub(rb'(<dcterms:(?:created|modified)[^>]*>)[^<]*',
+                                 lambda m: m.group(1) + stamp, content)
+            dest.writestr(zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0)), content, zipfile.ZIP_DEFLATED)
+    return out.getvalue()
 
 
 def build_xlsx(job, day, rows, schedule, header=None):
@@ -243,7 +267,7 @@ def build_xlsx(job, day, rows, schedule, header=None):
         rj.column_dimensions[col].width = w
     buf = io.BytesIO()
     wb.save(buf)
-    return recalc(buf.getvalue())
+    return _stable_generated_workbook(recalc(buf.getvalue()), day)
 
 
 def nexus_split(rows, windows=None):

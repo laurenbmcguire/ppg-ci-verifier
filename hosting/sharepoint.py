@@ -165,7 +165,8 @@ def fetch_export(job, day, opener=None, schedule=None, *, site_id=None, list_id=
     if not job or not day:
         raise SharePointNotFound('The report\'s job number or date could not be determined, so SharePoint could not be searched.')
     if site_id or list_id:
-        found = list_day(job, day, opener, schedule, site_id=site_id, list_id=list_id, refresh=refresh)
+        found = list_day(job, day, opener, schedule, site_id=site_id, list_id=list_id, refresh=refresh,
+                         explain_empty_coverage=True)
         if found:
             return found
         raise SharePointNotFound('No records for this date in the assigned source; no other site or export was substituted.')
@@ -488,7 +489,8 @@ def _hm(iso):
     return datetime.fromisoformat(iso).strftime('%I:%M %p').lstrip('0')
 
 
-def list_day(job, day, opener=None, schedule=None, *, site_id=None, list_id=None, refresh=False):
+def list_day(job, day, opener=None, schedule=None, *, site_id=None, list_id=None, refresh=False,
+             explain_empty_coverage=False):
     """(filename, csv bytes, meta) built from the job's data list for one day, or None.
     With shift times, the day runs from the first shift's start to the last shift's end, and each scan's
     shift comes from its time."""
@@ -508,6 +510,15 @@ def list_day(job, day, opener=None, schedule=None, *, site_id=None, list_id=None
         raise SharePointError('Source includes missing business dates or timestamps without a verified site/list timezone contract. Confirm source date settings before comparison; plain calendar dates remain usable.')
     rows = [it for it in items if _item_day(it, schedule, columns, **identity) == day]
     if not rows:
+        if explain_empty_coverage and undated:
+            count = len(undated)
+            example = ', '.join(undated[:10])
+            raise SharePointNotFound(
+                f'No records have a confirmed work date of {day} in the assigned SharePoint list. '
+                f'{count} undated record(s) could not be assigned to any day (item IDs: {example}'
+                f'{" and more" if count > 10 else ""}). '
+                'Check the original shift or pack log before assuming there was no work. '
+                'No submission timestamp or other export was substituted.')
         return None
     modified = max((it.get('lastModifiedDateTime') or '') for it in rows) or None
     meta = dict(site=site, path=f'list: {lst.get("displayName")}', web_url=lst.get('webUrl'), modified=modified,

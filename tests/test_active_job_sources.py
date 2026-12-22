@@ -203,7 +203,7 @@ class TheMissingNov19Report(unittest.TestCase):
         blank = item(900, day='2026-11-20'); del blank['fields']['Date']
         with self.assertRaises(public_api.ApiError) as e:
             build('SLALAL-CJAL-2207', self.SOURCE, {L2207: [item(1, day='2026-11-18'), blank]}, day='2026-11-20')
-        self.assertIn("SharePoint has no scans for SLALAL-CJAL-2207 on 2026-11-20. 1 row in this SharePoint list has no Date, so it is in no day's report. No date was given to it.", str(e.exception.args))
+        self.assertIn("SharePoint has no work-dated scans for SLALAL-CJAL-2207 on 2026-11-20. 1 row in this SharePoint list has no Date, so it is in no day's report. No date was given to it.", str(e.exception.args))
 
     def test_dates_stored_as_timestamps_block_when_the_site_date_settings_cannot_be_confirmed(self):
         stamped = [item(n, **{'Date': '2026-11-19T06:00:00Z'}) for n in range(1, 23)]     # how SharePoint returns a date-only column

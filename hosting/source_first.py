@@ -176,6 +176,40 @@ def proposal(capture, record_id, field, after, evidence, user, existing=()):
                 snapshot_hash=capture['snapshot_hash'], record_hash=digest(row), actor=actor_ref, at=now())
 
 
+# Start with the verified Lear pilot list. Other jobs need their own field
+# contract; matching a job number or display label alone is insufficient.
+# Compare the exact verified site fingerprint without publishing its tenant GUIDs.
+_LEAR_SITE_DIGEST = 'd13724e134c12ba557f245987a45118f9fa6b8d09f3910111f49ece91a14de85'
+_LEAR_LIST = '4cd2ca3c-c0c6-4092-8b8d-8b52ada1fb3d'
+_LEAR_FIELDS = dict(inspected='QuantityInspected', certified='QuantityOK',
+                    rejected='QuantityNOK', condition='Condition', reject_reason='Defects')
+
+
+def lear_reject_contract(capture, fields):
+    exact = capture['scope']
+    if (exact['job'], digest(exact['site_id']), exact['list_id']) != ('2206', _LEAR_SITE_DIGEST, _LEAR_LIST):
+        return False
+    if any(fields.get(k) != v for k, v in _LEAR_FIELDS.items()):
+        return False
+    columns = capture['columns']
+    if not all(columns.get(fields[k], {}).get('name') == fields[k] for k in _LEAR_FIELDS):
+        return False
+    reject = columns[fields['rejected']]
+    return reject.get('required') is False and isinstance(reject.get('number'), dict)
+
+
+def eligible_blank_reject(record, values, applied):
+    if any(row_id == record['id'] for row_id, _ in applied):
+        return False  # this rule describes the captured inspection, not corrections
+    raw = record['raw']
+    if values['condition'] != {'type': 'text', 'value': 'OK'} or not missing(values['reject_reason']):
+        return False
+    if any(re.search(r'rework|repair', k, re.I) and not missing(typed(raw, k)) and quantity(typed(raw, k)) != 0 for k in raw):
+        return False
+    inspected = quantity(values['inspected'])
+    return inspected is not None and inspected > 0 and inspected == quantity(values['certified'])
+
+
 def reviewed_rows(capture, mapping_value, overlays):
     verify_seal(capture)
     m = mapping(mapping_value, capture['columns'])
@@ -196,6 +230,7 @@ def reviewed_rows(capture, mapping_value, overlays):
             raise ReviewError('Correction original or mapping differs from the reviewed source.')
         applied[(r['id'], field)] = replacement(overlay['replacement'])
     duplicates = {}
+    lear_contract = lear_reject_contract(capture, m['fields'])
     for record in capture['records']:
         values = {f: applied.get((record['id'], f), typed(record['raw'], m['fields'][f])) for f in FIELDS}
         resolved = {f: None if missing(v) else v.get('value') for f, v in values.items()}
@@ -203,11 +238,12 @@ def reviewed_rows(capture, mapping_value, overlays):
             if value['type'] in ('structured', 'boolean'):
                 issue('unsupported_value_type', f'{field} has an unsupported {value["type"]} source value. Review an exact typed replacement.', record['id'], field)
                 resolved[field] = None
+        derived_reject = bool(lear_contract and missing(values['rejected']) and eligible_blank_reject(record, values, applied))
         for field in REQUIRED:
-            if missing(values[field]):
+            if missing(values[field]) and not (field == 'rejected' and derived_reject):
                 issue('missing_value', f'{field} is {values[field]["type"]} or blank, not zero.', record['id'], field)
         for field in QUANTITIES:
-            resolved[field] = quantity(values[field])
+            resolved[field] = 0 if field == 'rejected' and derived_reject else quantity(values[field])
             if not missing(values[field]) and resolved[field] is None:
                 issue('invalid_quantity', f'{field} must be an explicit nonnegative whole quantity.', record['id'], field)
         for field in ('part', 'identifier'):
@@ -223,6 +259,8 @@ def reviewed_rows(capture, mapping_value, overlays):
         resolved['shift'] = m['shifts'].get(raw_shift)
         if not resolved['shift']:
             issue('unknown_shift', 'No approved exact mapping for the recorded shift.', record['id'], 'shift')
+        if lear_contract and values['condition'] == {'type': 'text', 'value': 'OK'} and resolved['rejected']:
+            issue('condition_reject_conflict', 'Condition is OK but rejected quantity is positive. Review the source record.', record['id'], 'rejected')
         if all(resolved[f] is not None for f in QUANTITIES) and resolved['inspected'] != resolved['rejected'] + resolved['certified']:
             issue('quantity_consistency', 'Inspected must equal rejected plus certified. Review source facts; no automatic adjustment.', record['id'])
         if not isinstance(record.get('version'), str) or not record['version'].strip():
@@ -240,7 +278,8 @@ def reviewed_rows(capture, mapping_value, overlays):
         rows.append(dict(id=record['id'], record_hash=digest(record), source_version=record['version'],
                          original_values={f: typed(record['raw'], m['fields'][f]) for f in FIELDS},
                          mapped_fields=deepcopy(m['fields']),
-                         values=values, resolved=resolved, photos=photos))
+                         values=values, resolved=resolved, photos=photos,
+                         **({'quantity_basis': {'rejected': 'ppg_blank_reject_balanced_ok'}} if derived_reject else {})))
     for ids in duplicates.values():
         if len(ids) > 1:
             issue('duplicate_records', 'Repeated date/shift/part/identifier records remain separate: ' + ', '.join(ids))

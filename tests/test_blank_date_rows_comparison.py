@@ -4,6 +4,7 @@ from unittest.mock import patch
 import pytest
 
 from hosting import sharepoint
+from hosting.review_summary import summarize
 from tests.test_source_day_unknown import COL, LIST, SITE, reviewed_time, sp_item  # noqa: F401  (reviewed_time: autouse fixture)
 
 
@@ -50,3 +51,42 @@ def test_a_date_that_is_present_but_cannot_be_confirmed_still_refuses():
         run(rows, lambda: sharepoint.list_day('synthetic', '2026-11-07'))
     with pytest.raises(sharepoint.SharePointError):
         run(rows, lambda: sharepoint.list_history('synthetic', '2026-11-09'))
+
+
+def test_empty_dated_export_explains_gap_and_does_not_use_receipt_day():
+    receipt = blank(2)
+    receipt['fields']['Date0'] = '2026-11-08T06:00:00Z'
+    with pytest.raises(sharepoint.SharePointNotFound) as exc:
+        run([sp_item(1, date='2026-11-07T06:00:00Z'), receipt], lambda: sharepoint.fetch_export(
+            'synthetic', '2026-11-08', site_id=SITE, list_id=LIST))
+    assert 'No records have a confirmed work date of 2026-11-08' in str(exc.value)
+    assert '1 undated record(s)' in str(exc.value)
+    assert 'item IDs: 2' in str(exc.value)
+    assert 'No submission timestamp or other export was substituted' in str(exc.value)
+
+
+def test_empty_dated_export_without_undated_rows_keeps_original_message():
+    with pytest.raises(sharepoint.SharePointNotFound, match='No records for this date'):
+        run([sp_item(1, date='2026-11-07T06:00:00Z')], lambda: sharepoint.fetch_export(
+            'synthetic', '2026-11-08', site_id=SITE, list_id=LIST))
+
+
+@pytest.mark.parametrize('legacy', ['match', 'differences'])
+def test_export_review_discloses_excluded_undated_rows_without_claiming_verification(legacy):
+    report = dict(record_count=1, filename='synthetic.csv', sharepoint={
+        'status': legacy, 'matched_rows': 1, 'sharepoint_rows': 1,
+        'undated': {'count': 2, 'items': ['2', '3']},
+    })
+    state = summarize(report)['sharepoint']
+    assert state['status'] == 'day_level'
+    assert state['day_level'] == legacy
+    assert state['source_verified'] is False
+    assert state['matched'] == 1
+    assert '2 SharePoint record(s) without a work date were excluded' in state['message']
+
+
+def test_old_export_without_coverage_metadata_never_claims_zero_undated():
+    state = summarize(dict(record_count=1, filename='synthetic.csv',
+                           sharepoint={'status': 'match'}))['sharepoint']
+    assert state['source_verified'] is False
+    assert 'without a work date' not in state['message']

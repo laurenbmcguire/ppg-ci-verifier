@@ -355,6 +355,9 @@ def build(rows,head,cap,bind,blobs,wording=None):
         put('_Calc','J'+str(ri),layout['parts'].index(row['resolved']['part'])+1)
     supported=sum(p.get('status')=='supported' for p in cap['photos'])
     unavailable=len(cap['photos'])-supported
+    derived_rejects = sum(r.get('quantity_basis', {}).get('rejected') == 'ppg_blank_reject_balanced_ok' for r in rows)
+    if derived_rejects:
+        put(summary,'J67',f'{derived_rejects} OK row(s): blank rejects counted as zero by PPG rule.')
     unknown_rejects=len([r for r in rows if r['resolved']['rejected'] is None])
     coverage=f"Representative photos: {len(selected)} selected; {supported} supported captured; {supported-len(selected)} supported not selected; {unavailable} unavailable or not attempted. {metrics['K8']} rejected records have no selected photo."
     if unknown_rejects:
@@ -545,6 +548,7 @@ def verify(raw,rows,head,cap,bind,expected,locations,photo_expect,layout=None,te
                 formula_expectations_checked=True,formula_cache_values_checked=True,source_reference_cache_values_checked=True,native_layout_preserved=True,layout_expansion=layout,typed_source_ledger_verified=True,
                 complete_rejected_record_count=None if any(r['resolved']['rejected'] is None for r in rows) else sum(bool(r['resolved']['rejected']) for r in rows),
                 known_rejected_record_count=sum(bool(r['resolved']['rejected']) for r in rows),
+                rejected_quantity_derived_zero_count=sum(r.get('quantity_basis', {}).get('rejected') == 'ppg_blank_reject_balanced_ok' for r in rows),
                 rejected_quantity_unknown_count=sum(r['resolved']['rejected'] is None for r in rows),
                 top_ranked_count=min(13,sum(bool(r['resolved']['rejected']) for r in rows)),
                 printable_text_segments=len(text_entries),

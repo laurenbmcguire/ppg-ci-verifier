@@ -1891,17 +1891,55 @@
     if (!counts || counts.matched_unique_items == null || counts.report_rows == null) return `${status} · matched count unavailable`;
     return `${status} · ${counts.matched_unique_items} unique source items matched / ${counts.report_rows} report rows in the recorded capture`;
   }
-  // Download the copy being worked on (it already has Dex's and your saved changes), or email it to the client.
+  // Download the exact selected version through the existing authenticated download endpoint.
+  function reportDownloadHref(r) {
+    return '/api/spreadsheets/download?id=' + encodeURIComponent(r.file_hash);
+  }
+  async function saveReportDownload(r) {
+    if (!r?.filename || !/^[a-f0-9]{64}$/.test(r.file_hash || '')) throw new Error('Open a saved report version first.');
+    let response;
+    try { response = await fetch(reportDownloadHref(r), {credentials: 'same-origin', redirect: 'error'}); }
+    catch (_) { throw new Error('Could not reach the saved report. If you were signed out, sign in and try again.'); }
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}));
+      throw new Error(err.error || err.message || (response.status === 401 ? 'Sign in again to download this report.' : 'The report could not be downloaded.'));
+    }
+    const xlsx = /\.xlsx$/i.test(r.filename), type = (response.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
+    if (xlsx ? type !== 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : type !== 'text/csv')
+      throw new Error('The server did not return the report file. No file was saved.');
+    const blob = await response.blob();
+    if (!blob.size) throw new Error('The report download was empty.');
+    const name = (response.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/i)?.[1] || r.filename;
+    const url = URL.createObjectURL(blob), anchor = h('a', {href: url, download: name});
+    document.body.append(anchor); anchor.click(); anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return name;
+  }
+  async function downloadSavedReport(r) {
+    try {
+      const name = await saveReportDownload(r);
+      toast(`Download started: ${name}`);
+      return true;
+    } catch (error) {
+      toast(error.message || 'The report could not be downloaded. Reload this version and try again.', true);
+      return false;
+    }
+  }
+  function savedDownloadLink(r, attrs, label) {
+    return h('a', {...attrs, href: reportDownloadHref(r), download: r.filename,
+      onclick: event => { event.preventDefault(); void downloadSavedReport(r); }}, label);
+  }
+  // Download the saved copy, or separately open an email draft.
   function fdSheetBar(r) {
-    const name = r.filename, href = '/api/spreadsheets/download?id=' + r.file_hash;
-    const download = () => { const a = h('a', {href, download: name}); document.body.append(a); a.click(); a.remove(); };
-    const email = () => {
+    const name = r.filename;
+    const download = () => downloadSavedReport(r);
+    const email = async () => {
       const rv = r.review || {}, client = (r.assignment && SETTLED.includes(r.assignment.status)) ? r.assignment.client : '';
       const n = v => v == null ? '—' : Number(v).toLocaleString('en-US');
       const subject = `${client ? client + ' · ' : ''}${rv.job || name} end-of-shift report${rv.day ? ' · ' + dayLabel(rv.day) : ''}`;
       const body = [`Hello,`, '', `Attached is the end-of-shift report for ${dayLabel(rv.day)}.`, '', `Parts inspected: ${n(rv.inspected)}`,
         rv.certified != null ? `Accepted: ${n(rv.certified)}` : null, `Rejected: ${n(rv.rejected)}`, '', 'Thank you,'].filter(x => x !== null).join('\n');
-      download();
+      if (!await download()) return;
       location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
       toast('Your email opened with the report details. Attach the file that just downloaded, add the client, and send.');
     };
@@ -2077,7 +2115,7 @@
       return h('section', {id: 'fd-checked-copy', class: 'fd-checked-copy checked fd-completed', role: 'status'},
         h('b', {}, 'Completed'),
         h('p', {}, `${r.filename} · version ${revisionOf(r)}. No possible errors left${ignored ? ` (${ignored} ignored, left as written)` : ''}.`),
-        h('a', {class: 'btn primary', id: 'fd-download-fixed', href: '/api/spreadsheets/download?id=' + r.file_hash, download: r.filename}, r.fixed_from ? 'Download fixed report' : 'Download report'),
+        savedDownloadLink(r, {class: 'btn primary', id: 'fd-download-fixed'}, r.fixed_from ? 'Download fixed report' : 'Download report'),
         typeof sharePointUrl === 'function' && sharePointUrl(r) ? h('a', {class: 'btn', href: sharePointUrl(r), target: '_blank', rel: 'noopener'}, 'Open SharePoint data') : null,
         h('details', {class: 'fd-completed-notes'}, h('summary', {}, 'SharePoint check notes'), h('p', {}, status.message)));
     }
@@ -2179,7 +2217,7 @@
         state.fdBatch && state.fdBatch.group === g.key ? fdBatchForm(g) : null);
     })));
     body.append(recon);
-    body.append(h('a', {class: 'btn fd-bottom-download', href: '/api/spreadsheets/download?id=' + r.file_hash, download: r.filename}, r.fixed_from ? 'Download fixed report' : 'Download report'));
+    body.append(savedDownloadLink(r, {class: 'btn fd-bottom-download'}, r.fixed_from ? 'Download fixed report' : 'Download report'));
     appendHistory();
   }
   // One selection, shared by the errors panel and the review window.
@@ -3347,7 +3385,7 @@
     const edits = Object.fromEntries(Object.entries(c.edits).filter(([, x]) => !sameCell(x)));
     const next = captureCorrections(accepted, c.dec, edits, c.binding, c.report);
     dialog.close(); dialog.remove();
-    if (next.total) fdPreview({...next, recommendedOnly: c.recommendedOnly, independentScope: c.independentScope, onApplied: c.onApplied, onRemove: c.onRemove, returnFocus: c.returnFocus});
+    if (next.total) fdPreview({...next, downloadAfterApply: c.downloadAfterApply, recommendedOnly: c.recommendedOnly, independentScope: c.independentScope, onApplied: c.onApplied, onRemove: c.onRemove, returnFocus: c.returnFocus});
   }
   function fdPreview(c) {
     const existing = $('fd-preview-dialog');
@@ -3359,6 +3397,7 @@
     const rows = [...c.accepted.map(f => ({sheet: f.sheet, cell: f.cell, before: f.before, after: c.dec[f.id]?.after ?? f.after, why: f.reason, src: f.source})),
       ...Object.values(c.edits).map(e => ({sheet: e.sheet, cell: e.cell, before: e.before, after: e.after, why: e.reason || 'Your edit', src: e.source === 'Claude' ? 'Dex (chat)' : 'Your edit'}))];
     let saving = false;
+    const applyLabel = c.downloadAfterApply ? `Apply ${plural(rows.length, 'change')} and download` : `Apply ${plural(rows.length, 'change')} and re-check`;
     const errorMessage = h('p', {id: 'fd-preview-error', role: 'alert', tabindex: '-1'});
     const d = h('dialog', {id: 'fd-preview-dialog', class: 'fd-modal', 'aria-labelledby': 'fd-prev-title'},
       h('button', {type: 'button', class: 'fd-dialog-x', 'aria-label': 'Close', title: 'Close', onclick: () => { if (!saving && !state.busy) d.close(); }}, icon('x', 18)),
@@ -3377,12 +3416,12 @@
           setSaving(true); errorMessage.textContent = ''; applyButton.textContent = `Saving v${next} and re-checking…`;
           let hash = null, finished = false;
           const finishApplied = () => { if (!finished) { finished = true; d.close(); d.remove(); c.onApplied?.(); } };
-          try { hash = await applyFixes(c.accepted, c.dec, c.edits, {download: false, binding, recommendedOnly: c.recommendedOnly, independentScope: c.independentScope, gridDraft: c.gridDraft, beforeOpen: finishApplied}); }
+          try { hash = await applyFixes(c.accepted, c.dec, c.edits, {download: c.downloadAfterApply === true, binding, recommendedOnly: c.recommendedOnly, independentScope: c.independentScope, gridDraft: c.gridDraft, beforeOpen: finishApplied}); }
           catch (error) { toast('The save could not be confirmed. Reload the report before retrying.', true); }
           finally { setSaving(false); }
           if (hash) finishApplied();
-          else { applyButton.textContent = `Apply ${plural(rows.length, 'change')} and re-check`; errorMessage.textContent = 'Not confirmed saved. Review the error and reload the report before trying again; this preview remains available.'; errorMessage.focus(); }
-        }}, `Apply ${plural(rows.length, 'change')} and re-check`)));
+          else { applyButton.textContent = applyLabel; errorMessage.textContent = 'Not confirmed saved. Review the error and reload the report before trying again; this preview remains available.'; errorMessage.focus(); }
+        }}, applyLabel)));
     const setSaving = pending => { saving = pending; for (const button of d.querySelectorAll('button')) button.disabled = pending; };
     d.addEventListener('cancel', e => { if (saving || state.busy) e.preventDefault(); });
     d.addEventListener('close', () => { d.remove(); if (opener?.isConnected) opener.focus(); else $('fd-preview-btn')?.focus(); });
@@ -3811,7 +3850,7 @@
     side.replaceChildren(h('header', {class: 'fd-apphead'},
         h('p', {class: 'fd-errcount' + (open === 0 && !notCorrected ? ' done' : ''), id: 'fd-errcount', title: open == null && held != null ? 'Updating…' : null}, open == null ? (held == null ? 'Counting possible errors…' : plural(held, 'possible error')) : open === 0 && notCorrected ? `${plural(notCorrected, 'error')} not corrected` : open === 0 ? [icon('ok', 18), ' 0 possible errors'] : fdOpenWords(openCounts) + (notCorrected ? ` · ${notCorrected} not corrected` : '')),
         // Nothing left: the copy with every fix applied is one click away, right at the top.
-        open === 0 ? h('a', {class: 'btn' + (notCorrected ? '' : ' primary'), id: 'fd-download-top', href: '/api/spreadsheets/download?id=' + r.file_hash, download: r.filename}, r.fixed_from ? 'Download fixed report' : 'Download report') : null,
+        open === 0 ? savedDownloadLink(r, {class: 'btn' + (notCorrected ? '' : ' primary'), id: 'fd-download-top'}, r.fixed_from ? 'Download fixed report' : 'Download report') : null,
         // Change any cell by hand, whether or not it was flagged.
         // Fix with AI is offered on every report. With nothing open it says so instead of being hidden or greyed out.
         h('button', {type: 'button', class: 'btn', id: 'fd-ai-any', onclick: () => fdAIStart(null, {everything: true})}, 'Fix with AI'),
@@ -4465,9 +4504,10 @@
     } catch (e) { toast(e.message, true); }
   }
   function downloadWithChanges(c) {
-    if (!c?.binding) return;
-    if (!c.total) { const a = h('a', {href: '/api/spreadsheets/download?id=' + c.report.file_hash, download: c.report.filename}); document.body.append(a); a.click(); a.remove(); return; }
-    fdPreview(c);
+    if (!c?.report) return;
+    if (!c.total) return downloadSavedReport(c.report);
+    if (!c.binding) { toast('Reload the saved report before applying changes.', true); return; }
+    fdPreview({...c, downloadAfterApply: true});
   }
   function updateDownloads() {
     const c = readyChanges(), label = c.total ? `Download with ${c.total} change${c.total === 1 ? '' : 's'}` : `Download v${state.report ? revisionOf(state.report) : 1}`;
@@ -4520,13 +4560,15 @@
       if (!opts.independentScope) for (const [key, shown] of [['rd-fixes:' + binding.file_hash, dec], ['rd-edits:' + binding.file_hash, edits]]) {
         if (JSON.stringify(store.get(key, {})) === JSON.stringify(shown)) store.set(key, {});
       }
+      let downloadFailure = null;
       if (opts.download !== false) {
-        const link = h('a', {href: '/api/spreadsheets/download?id=' + answer.item.file_hash, download: answer.item.filename});
-        document.body.append(link); link.click(); link.remove();
+        try { await saveReportDownload(savedItem); }
+        catch (error) { downloadFailure = error.message || 'Download failed.'; }
       }
       const existingVersion = answer.already_applied === true || answer.item.already_applied === true;
       const recordedChanges = existingVersion ? null : answer.item.fixed_from?.changes;
       if (!opts.quiet) toast(`${existingVersion ? 'Opened the existing matching version' : 'Saved the corrected version'} "${answer.item.filename}"${Array.isArray(recordedChanges) ? ` with ${plural(recordedChanges.length, 'recorded change')}` : ''}. ${existingVersion ? 'No new version was created. ' : ''}The original is unchanged.`);
+      if (downloadFailure) toast(`The corrected version was saved, but the download did not start. ${downloadFailure} Open the saved version to download it again without reapplying changes.`, true);
       if (opts.thenOpen !== false) {
         // These reads cannot undo the successful, committed save above.
         // Open the saved version straight away; the report list catches up behind it instead of holding the screen.
@@ -4878,7 +4920,7 @@
     const open = allIssues(r.review).filter(i => i.severity !== 'info' && !reviewed.has(i.key) && !(i.cell && changed.has(editId(i.sheet, String(i.cell).toUpperCase())))).length;
     return {undecided, open, ready: readyChanges().total, done: !undecided && !open};
   }
-  function downloadFinal(c) { $('finish-dialog')?.open && $('finish-dialog').close(); downloadWithChanges(c); }
+  function downloadFinal(r) { $('finish-dialog')?.open && $('finish-dialog').close(); return downloadSavedReport(r); }
   function sendFinal(c) {
     if (!c?.binding || c.binding.file_hash !== state.report?.file_hash) return;
     $('finish-dialog')?.open && $('finish-dialog').close();
@@ -4923,7 +4965,8 @@
       h('p', {}, (p.saved ? `${p.saved} change${p.saved === 1 ? ' is' : 's are'} saved in this version, and it has been checked again. ` : p.ready ? `${p.ready} selected change${p.ready === 1 ? ' has' : 's have'} not been applied yet. ` : 'No selected changes are pending. ') + 'Next: review the selected changes, approve internally when ready, or download this version. External sending is paused.'),
       h('div', {class: 'row'},
         nextRep ? h('button', {type: 'button', class: 'btn ghost', onclick: () => { dlg.close(); select(nextRep.file_hash); }}, 'Next report ›') : h('button', {type: 'button', class: 'btn ghost', onclick: () => dlg.close()}, 'Not now'),
-        h('button', {type: 'button', class: 'btn', onclick: correctionAction(downloadFinal)}, 'Review or download this version'),
+        h('button', {type: 'button', class: 'btn', onclick: () => downloadFinal(r)}, 'Download saved report'),
+        p.ready ? h('button', {type: 'button', class: 'btn', onclick: correctionAction(c => { dlg.close(); downloadWithChanges(c); })}, 'Preview changes and download') : null,
         status.next === 'approve' && !p.ready ? h('button', {type: 'button', class: 'btn primary', onclick: correctionAction(sendFinal)}, 'Approve internally…') : h('button', {type: 'button', class: 'btn primary', onclick: () => dlg.close()}, 'Back to review'))));
     if (!dlg.open) dlg.showModal();
   }

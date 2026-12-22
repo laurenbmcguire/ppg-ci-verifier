@@ -147,8 +147,14 @@ def _source_status(result, sp):
     if legacy in ('match', 'differences'):
         # the older daily-export comparison matches by identifier and clock-time shift windows, not by SharePoint item:
         # it can point at differences but it can never verify a report
-        return dict(source_verified=False, status='day_level', day_level=legacy, message='Compared with the daily SharePoint export by totals and clock-time shifts, '
-                    'not record by record (the rows carry no SharePoint item links). Not verified.',
+        message = ('Compared with the daily SharePoint export by totals and clock-time shifts, '
+                   'not record by record (the rows carry no SharePoint item links). Not verified.')
+        undated = sp.get('undated')
+        count = undated.get('count') if isinstance(undated, dict) else None
+        if type(count) is int and count > 0:
+            message += (f' {count} SharePoint record(s) without a work date were excluded. '
+                        'This comparison does not show whether they belong to this report date.')
+        return dict(source_verified=False, status='day_level', day_level=legacy, message=message,
                     matched=sp.get('matched_rows'), rows=sp.get('sharepoint_rows'), web_url=sp.get('web_url'), source=sp.get('path'))
     return dict(source_verified=False, status=legacy, message=sp.get('message') or 'No current complete exact-source inspection and rejection comparison is available.', matched=sp.get('matched_rows'),
                 rows=sp.get('sharepoint_rows'), web_url=sp.get('web_url'), source=sp.get('path'))

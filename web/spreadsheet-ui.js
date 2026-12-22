@@ -61,10 +61,19 @@
   let pending = false, selected = null, selectionVersion = 0, detailVersion = 0, developmentDemo = false;
   function setBusy(value){pending=value;if(value)++selectionVersion;node('spreadsheet-file').disabled=value;node('spreadsheet-refresh').disabled=value;node('spreadsheet-list').querySelectorAll('button').forEach(button=>button.disabled=value);node('spreadsheet-detail').querySelectorAll('input').forEach(input=>input.disabled=value);node('spreadsheet-detail').querySelectorAll('button').forEach(button=>button.disabled=value);node('development-examples')?.querySelectorAll('button').forEach(button=>button.disabled=value)}
   const message = (text, error = false) => { node('spreadsheet-message').textContent = text; node('spreadsheet-message').className = error ? 'intake-error' : ''; };
+  const exportMatched = 'No differences found in the export comparison. Individual SharePoint records were not verified.';
+  function undatedNote(sp) {
+    const n = sp?.undated?.count;
+    return Number.isSafeInteger(n) && n > 0
+      ? `${n} SharePoint record${n === 1 ? ' was' : 's were'} excluded because the work date is missing. The comparison cannot tell whether ${n === 1 ? 'it belongs' : 'they belong'} to this report date.`
+      : '';
+  }
   function detail(result) {
     const detailTicket=++detailVersion;
     const target = node('spreadsheet-detail'); target.replaceChildren();
-    target.append(make('h3', `${result.filename} · version ${result.version}`), make('div', result.sharepoint&&result.sharepoint.status==='match'?'Matches SharePoint · release held':result.sharepoint&&result.sharepoint.status==='differences'?'Differs from SharePoint · release held':result.source_reconciliation_status==='mismatch'?'Source mismatch · release held':result.mapping_mode==='adaptive'?'Columns detected automatically · release held':result.template_id?(result.template_mapping_status==='incomplete'?'Template mapping incomplete · release held':'Mapped template checks · release held'):'Internal checks only · source not verified', 'result-badge unable_to_verify'), make('p', 'Original retained unchanged. These findings are not independent verification, approval, or permission to release a report.', 'hint'));
+    target.append(make('h3', `${result.filename} · version ${result.version}`), make('div', result.sharepoint&&result.sharepoint.status==='match'?'Export comparison only · source not verified':result.sharepoint&&result.sharepoint.status==='differences'?'Export comparison found differences · release held':result.source_reconciliation_status==='mismatch'?'Source mismatch · release held':result.mapping_mode==='adaptive'?'Columns detected automatically · release held':result.template_id?(result.template_mapping_status==='incomplete'?'Template mapping incomplete · release held':'Mapped template checks · release held'):'Internal checks only · source not verified', 'result-badge unable_to_verify'), make('p', 'Original retained unchanged. These findings are not independent verification, approval, or permission to release a report.', 'hint'));
+    const blankDates = undatedNote(result.sharepoint);
+    if (blankDates) target.append(make('p', blankDates, 'hint'));
     { const n = possibleErrors(result).filter(i => i.severity !== 'info').length;
       const open = make('button', n ? `Review possible errors (${n})` : 'Review possible errors', n ? 'primary errors-open' : 'errors-open');
       open.type = 'button'; open.addEventListener('click', () => showErrorsPopup(result)); target.append(open);
@@ -94,7 +103,7 @@
       if(result.source_sha256)target.append(make('p',`${result.numeric_values_compared} known ${result.template_id.startsWith('pratt-kn-')?'numeric/audit':'quantity'} values compared to ${result.source_provenance_kind==='independently_retrieved'?'a separately retrieved source snapshot':'retained historical source evidence'}. Source authentication and human approval remain unconfirmed.`,'hint'));
       (result.source_differences||[]).forEach(d=>{const box=make('div','','report-finding');box.append(make('strong',`${d.code} · ${d.sheet||'source'} ${d.row?'row '+d.row:''}`),make('p','Review only. No client workbook or source value was changed.'),make('pre',JSON.stringify({workbook_value:d.before,supplied_source_value:d.source_value},null,2)));target.append(box)});
       const label=make('label','Compare separate source evidence (JSON)');const input=document.createElement('input');input.type='file';input.disabled=pending;input.accept='.json,.csv,.xlsx,application/json';label.append(input);target.append(label,make('p','Supply the documented source-evidence schema from a separate retrieval. The workbook itself is never used as source truth. Comparison preserves the original, formulas and prior review revisions.','hint'));
-      input.addEventListener('change',async()=>{const file=input.files[0];if(!file||pending)return;if(file.size>2*1024*1024){message('Source evidence must be no larger than 2 MiB.',true);return}setBusy(true);try{if(/\.(csv|xlsx)$/i.test(file.name)){const answer=await post('/api/spreadsheets/source-upload',{file_hash:result.file_hash,filename:file.name,content_base64:await toBase64(file)});++selectionVersion;selected=answer.item.file_hash;detail(answer.item);await refresh();message(answer.item.sharepoint.status==='match'?'Report matches the uploaded SharePoint export.':'Differences found — see the SharePoint check.');return}const source=JSON.parse(await file.text());const response=await fetch('/api/spreadsheets/reconcile',{method:'POST',headers:{'Content-Type':'application/json','X-Review-Token':'same-origin'},body:JSON.stringify({file_hash:result.file_hash,source})});const value=await response.json();if(!response.ok)throw Error(value.error||'Source comparison failed.');++selectionVersion;selected=result.file_hash;detail(value.item);await refresh();message(value.item.idempotent?'This exact source comparison is already the current review revision. Release remains held.':'Source comparison saved as a new review revision. Client workbook and source remain unchanged; release is held.')}catch(error){message(error.message,true)}finally{setBusy(false)}});
+      input.addEventListener('change',async()=>{const file=input.files[0];if(!file||pending)return;if(file.size>2*1024*1024){message('Source evidence must be no larger than 2 MiB.',true);return}setBusy(true);try{if(/\.(csv|xlsx)$/i.test(file.name)){const answer=await post('/api/spreadsheets/source-upload',{file_hash:result.file_hash,filename:file.name,content_base64:await toBase64(file)});++selectionVersion;selected=answer.item.file_hash;detail(answer.item);await refresh();message(answer.item.sharepoint.status==='match'?exportMatched:'Differences found — see the SharePoint check.');return}const source=JSON.parse(await file.text());const response=await fetch('/api/spreadsheets/reconcile',{method:'POST',headers:{'Content-Type':'application/json','X-Review-Token':'same-origin'},body:JSON.stringify({file_hash:result.file_hash,source})});const value=await response.json();if(!response.ok)throw Error(value.error||'Source comparison failed.');++selectionVersion;selected=result.file_hash;detail(value.item);await refresh();message(value.item.idempotent?'This exact source comparison is already the current review revision. Release remains held.':'Source comparison saved as a new review revision. Client workbook and source remain unchanged; release is held.')}catch(error){message(error.message,true)}finally{setBusy(false)}});
     }
     const findings = result.findings || [];
     if (!findings.length) target.append(make('p', 'No supported internal issues found. This does not establish that the spreadsheet is accurate or complete.'));
@@ -338,7 +347,7 @@
     if (sp.status === 'match' || sp.status === 'differences') {
       const where = sp.site ? ` (${sp.site} · ${sp.path})` : sp.source_filename ? ` (${sp.source_filename})` : '';
       box.append(make('p', sp.status === 'match'
-        ? `Matches the ${sp.source_label || 'SharePoint export'}${where}: all ${sp.matched_rows} rows and totals agree.`
+        ? `No differences found in the comparison with the ${sp.source_label || 'SharePoint export'}${where} for ${sp.matched_rows} matched row(s). This is not individual SharePoint record verification.`
         : `Compared with the ${sp.source_label || 'SharePoint export'}${where}: ${sp.matched_rows} of ${sp.report_rows} report rows matched; ${sp.value_differences} value difference(s), ${sp.missing_from_report} row(s) on SharePoint but not in the report, ${sp.not_on_sharepoint} report row(s) not on SharePoint.`));
       if (sp.web_url && /^https:\/\/[a-z0-9.-]+\.sharepoint\.com\//i.test(sp.web_url)) { const link = make('a', 'Open the SharePoint export'); link.href = sp.web_url; link.target = '_blank'; link.rel = 'noopener'; box.append(link); }
       const t = sp.totals || {};
@@ -358,7 +367,7 @@
         const answer = await post('/api/spreadsheets/sharepoint', {file_hash: result.file_hash});
         ++selectionVersion; selected = answer.item.file_hash; detail(answer.item); await refresh();
         const st = (answer.item.sharepoint || {}).status;
-        message(st === 'match' ? 'Report matches SharePoint.' : st === 'differences' ? 'Differences from SharePoint found — see the SharePoint check.' : (answer.item.sharepoint || {}).message || 'SharePoint check finished.', st !== 'match' && st !== 'differences');
+        message(st === 'match' ? exportMatched : st === 'differences' ? 'Differences from SharePoint found — see the SharePoint check.' : (answer.item.sharepoint || {}).message || 'SharePoint check finished.', st !== 'match' && st !== 'differences');
       } catch (error) { message(error.message, true); } finally { setBusy(false); }
     });
     const label = make('label', 'Or upload the SharePoint export (CSV or XLSX)');
@@ -369,7 +378,7 @@
         message('Comparing with the uploaded SharePoint export…');
         const answer = await post('/api/spreadsheets/source-upload', {file_hash: result.file_hash, filename: file.name, content_base64: await toBase64(file)});
         ++selectionVersion; selected = answer.item.file_hash; detail(answer.item); await refresh();
-        message(answer.item.sharepoint.status === 'match' ? 'Report matches the uploaded SharePoint export.' : 'Differences found — see the SharePoint check.');
+        message(answer.item.sharepoint.status === 'match' ? exportMatched : 'Differences found — see the SharePoint check.');
       } catch (error) { message(error.message, true); } finally { setBusy(false); input.value = ''; }
     });
     box.append(run, label);

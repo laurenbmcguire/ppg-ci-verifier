@@ -385,7 +385,10 @@ def op_build(h, job, day=None, force=False, header=None, source=None):
     blank_note = (f' {blank} row{"" if blank == 1 else "s"} in this SharePoint list {"has" if blank == 1 else "have"} no Date, so '
                   f'{"it is" if blank == 1 else "they are"} in no day\'s report. No date was given to {"it" if blank == 1 else "them"}.') if blank else ''
     if not rows:
-        raise ApiError(409, f'SharePoint has no scans for {job} on {day}.' + blank_note)
+        if blank:
+            raise ApiError(409, f'SharePoint has no work-dated scans for {job} on {day}.' + blank_note
+                           + ' Check the original shift or pack log before assuming there was no work.')
+        raise ApiError(409, f'SharePoint has no scans for {job} on {day}.')
     ready = builder.readiness(info['last_scan'])
     raw = builder.build_xlsx(job, day, rows, schedule, saved)
     # 45 quiet minutes only means nobody scanned for a while: it never proves the shift is over, so the built report says so

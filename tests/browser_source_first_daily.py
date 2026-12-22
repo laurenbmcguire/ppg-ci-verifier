@@ -7,6 +7,7 @@ import json,os,tempfile,threading
 from unittest.mock import patch
 from http.server import ThreadingHTTPServer
 from playwright.sync_api import sync_playwright
+from openpyxl import load_workbook
 from hosting.sqlite_storage import SQLiteWorkspace
 from hosting.spreadsheet_inbox import SpreadsheetInbox
 from hosting import access
@@ -34,8 +35,10 @@ with tempfile.TemporaryDirectory() as temp,patch.dict(os.environ,{'CI_LOCAL_DEV'
         page.goto(base+'/source-review');page.wait_for_selector('#capture button:not([disabled])')
         page.locator('#source-choice').select_option('0')
         page.locator('#capture [name="business_date"]').fill(SCOPE['business_date'])
-        page.get_by_role('button',name='Download source snapshot').click()
+        page.get_by_role('button',name='Capture SharePoint records',exact=True).click()
         page.get_by_role('heading',name='2. Confirm the source mapping').wait_for()
+        page.get_by_text('No Excel workbook has been saved for this review yet.',exact=False).wait_for()
+        assert page.get_by_role('link',name='Download held Excel workbook',exact=True).count()==0
         for key,value in MAP['fields'].items():page.locator('select[name="'+key+'"]').select_option(value)
         page.get_by_role('button',name='Save mapping',exact=True).click();page.locator('table').wait_for()
         assert '0000000123' in page.locator('table').inner_text()
@@ -44,11 +47,22 @@ with tempfile.TemporaryDirectory() as temp,patch.dict(os.environ,{'CI_LOCAL_DEV'
         page.get_by_role('checkbox').check();page.get_by_role('button',name='Approve reviewed content',exact=True).click()
         page.get_by_role('button',name='Content approved',exact=True).wait_for()
         page.get_by_role('button',name='Create held daily workbook',exact=True).click()
-        page.get_by_role('link',name='Download held workbook',exact=True).wait_for()
+        link=page.get_by_role('link',name='Download held Excel workbook',exact=True)
+        link.wait_for()
+        review_url=page.url
+        with page.expect_download() as event:
+            link.click()
+        download=event.value
+        assert download.suggested_filename.lower().endswith('.xlsx')
+        with open(download.path(),'rb') as workbook_file:
+            book=load_workbook(workbook_file)
+            assert 'Summary' in book.sheetnames
+            book.close()
+        assert page.url==review_url, 'Download must leave the source review open'
         page.screenshot(path=str(out/'browser-desktop.png'),full_page=True)
         saved_hash=page.url.split('#')[1]
         assert len(calls)==1
-        page.reload();page.get_by_role('link',name='Download held workbook',exact=True).wait_for()
+        page.reload();page.get_by_role('link',name='Download held Excel workbook',exact=True).wait_for()
         assert len(calls)==1
         for width,height,label in ((1440,1000,'desktop-1440'),(1200,1000,'desktop-1200'),(390,844,'mobile')):
             page.set_viewport_size({'width':width,'height':height})
@@ -66,7 +80,7 @@ with tempfile.TemporaryDirectory() as temp,patch.dict(os.environ,{'CI_LOCAL_DEV'
         # before testing a second request, rather than bypassing browser validity.
         page.locator('#source-choice').select_option('0')
         page.locator('#capture [name="business_date"]').fill(SCOPE['business_date'])
-        page.get_by_role('button',name='Download source snapshot',exact=True).click()
+        page.get_by_role('button',name='Capture SharePoint records',exact=True).click()
         page.locator('#message').filter(has_text='Reload saved receipts').wait_for()
         assert len(calls)==2
         page.unroute('**/api/source-review/capture',lose)
@@ -82,7 +96,7 @@ with tempfile.TemporaryDirectory() as temp,patch.dict(os.environ,{'CI_LOCAL_DEV'
             assert page.get_by_role('button',name='Create held daily workbook',exact=True).count()==0
             assert page.get_by_role('button',name='Approve reviewed content',exact=True).count()==0
             assert page.locator('#review table').count()==0
-        page.reload();page.get_by_role('link',name='Download held workbook',exact=True).wait_for()
+        page.reload();page.get_by_role('link',name='Download held Excel workbook',exact=True).wait_for()
         assert len(calls)==2
         assert not errors,errors
         (out/'browser-result.json').write_text(json.dumps({'passed':True,'synthetic':True,'captures':len(calls),'page_errors':errors,'desktop':True,'mobile_no_horizontal_overflow':True,'reload_does_not_recapture':True,'lost_response_receipt_recovery':True,'oversized_review_shows_held_receipt_only':True},indent=2))
