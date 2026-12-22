@@ -6101,8 +6101,10 @@
     let last = null;
     for (const file of files) last = (await uploadOne(file)) || last;
     if (!last) return;
-    await loadList(); select(last.file_hash);
-    showResult(last.file_hash, true);   // nothing is fixed until the person chooses: AI fixes everything, or they review first
+    // A saved receipt remains valid even if the inbox refresh fails.
+    try { await loadList(); } catch (_) { toast('The report was saved. The inbox could not refresh; reopen the saved report.', true); }
+    select(last.file_hash, true);
+    showResult(last.file_hash, true);   // nothing is fixed until the person chooses
   }
   // Explicit preview of one captured correction batch. No automatic follow-up rounds.
   function previewAll(p, go) {
@@ -6129,6 +6131,11 @@
     toast('AI workbook changes are paused. Review and apply cell corrections instead.', true);
     return hash;
   }
+  function renderUploadReceipt(row, file, item, recovered) {
+    row.classList.add('receipt');
+    row.replaceChildren(h('span', {}, h('b', {}, recovered ? 'Saved report recovered' : item.idempotent ? 'Already saved' : 'Report saved'),
+      h('small', {}, item.filename || file.name)), h('button', {type: 'button', class: 'btn small', onclick: () => select(item.file_hash, true)}, 'Open saved report'));
+  }
   async function uploadOne(file) {
     const meter = h('b'), text = h('span', {}, `Preparing ${file.name}…`);
     const row = h('div', {class: 'uploading'}, text, h('div', {class: 'meter'}, meter));
@@ -6137,28 +6144,44 @@
       : /\.doc$/i.test(file.name) ? `${file.name} is an older Word file. In Word choose File, Save As, Word Document (.docx), then upload that copy.`
       : !/\.(csv|xlsx|pdf|docx)$/i.test(file.name) ? `${file.name} is not a file the app can check. Upload Excel (.xlsx), CSV, PDF or Word (.docx).` : file.size < 1 ? `${file.name} is empty.` : null;
     if (problem) { row.classList.add('failed'); text.textContent = problem; return null; }
+    let finishAttempted = false, fileHash;
     try {
-      const hash = await sha256(file);
+      const hash = fileHash = await sha256(file);
       const id = crypto.randomUUID().replace(/-/g, ''), parts = Math.max(1, Math.ceil(file.size / CHUNK));
       for (let i = 0; i < parts; i++) {
         text.textContent = `Uploading ${file.name}` + (parts > 1 ? ` (part ${i + 1} of ${parts})` : '');
         meter.style.width = `${Math.round((i / parts) * 60)}%`;
         await api('/api/spreadsheets/upload/part', {upload_id: id, index: i, content_base64: await toBase64(file.slice(i * CHUNK, (i + 1) * CHUNK))});
       }
-      text.textContent = `Checking ${file.name}: rows, SharePoint, usual day and AI. This can take a minute.`;
+      text.textContent = `Checking ${file.name}: rows, SharePoint and usual day. This can take a minute.`;
       meter.style.width = '75%';
       let result;
-      try { result = await api('/api/spreadsheets/upload/finish', {upload_id: id, filename: file.name, part_count: parts, sha256: hash}); }
-      catch (e) {   // no clear answer: the file's own SHA-256 is its ID, so ask whether it was saved before calling it failed
-        let saved = null; try { saved = await api('/api/spreadsheet?id=' + hash); } catch (e2) { saved = null; }
-        if (!saved) throw e;
+      try {
+        finishAttempted = true;
+        result = await api('/api/spreadsheets/upload/finish', {upload_id: id, filename: file.name, part_count: parts, sha256: hash});
+        if (!/^[a-f0-9]{64}$/.test(result?.item?.file_hash || '')) throw new Error('No saved report receipt was returned.');
+      } catch (e) {
+        // Read the exact original by its hash after an ambiguous finish; never repeat the save automatically.
+        let saved = null; try { saved = await api('/api/spreadsheet?id=' + hash); } catch (_) {}
+        if (saved?.file_hash !== hash) throw e;
         result = {item: saved, recovered: true};
       }
-      meter.style.width = '100%';
-      receipt(row, file, result.item, result.recovered);
-      if (result.item.idempotent) toast(`${file.name} was already uploaded, so the saved copy was opened.`);
-      return result.item;
-    } catch (e) { row.classList.add('failed'); text.textContent = `${file.name}: ${e.message} Nothing was saved; upload it again (the same file is never stored twice).`; return null; }
+      const item = result.item;
+      // Rendering a receipt must not be allowed to turn an acknowledged save into an upload failure.
+      try {
+        meter.style.width = '100%';
+        renderUploadReceipt(row, file, item, result.recovered);
+        if (item.idempotent) toast(`${file.name} was already uploaded, so the saved copy was opened.`);
+      } catch (_) { text.textContent = `${file.name}: saved. Open it from Reports.`; }
+      return item;
+    } catch (e) {
+      row.classList.add('failed');
+      text.textContent = finishAttempted
+        ? `${file.name}: save outcome could not be confirmed. Refresh Reports and look for this exact file before retrying. ${e.message}`
+        : `${file.name}: ${e.message} The upload did not reach the save step.`;
+      if (finishAttempted && fileHash) row.append(h('button', {type: 'button', onclick: () => select(fileHash, true)}, 'Check saved report'));
+      return null;
+    }
   }
   $('file-input').addEventListener('change', e => { const files = [...e.target.files]; e.target.value = ''; if (files.length) upload(files); });
   let dragDepth = 0;
