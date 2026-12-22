@@ -75,6 +75,22 @@ def source_url_identity(url, *, list_only=False):
                 list_path=f'/sites/{site}/Lists/{name}'.casefold(), url=url)
 
 
+def literal_source_record_url(value):
+    """Return a literal source URL from an explicitly named record-link cell.
+
+    Generated reports use HYPERLINK("https://…/DispForm.aspx?ID=1","Source record").
+    Do not evaluate formulas, expand references, use cached display text, or follow links.
+    The existing exact origin/list/item comparison still determines whether it matches.
+    """
+    if not isinstance(value, str):
+        return None
+    direct = source_url_identity(value)
+    if direct:
+        return direct
+    match = re.fullmatch(r'=HYPERLINK\(\s*"([^"\r\n]+)"\s*,\s*"[^"\r\n]*"\s*\)', value, re.I)
+    return source_url_identity(match.group(1)) if match else None
+
+
 def bound_source_key(source):
     """An exact local record identity, or None when its origin is unproven."""
     source = source or {}
@@ -144,8 +160,8 @@ def attach_identity(sheet_rows, sheets, records, cached=None):
                 id_col = next((i for i, h in enumerate(heads) if h == 'id'), None)
             # "Stable source key" is "<SharePoint list id>:<item id>" on reports built from the list.
             key_col = next((i for i, h in enumerate(heads) if h == 'stable source key'), None)
-            ver_col = next((i for i, h in enumerate(heads) if h in ('ui version string', 'version', 'item version')), None)
-            mod_col = next((i for i, h in enumerate(heads) if h == 'modified'), None)
+            ver_col = next((i for i, h in enumerate(heads) if h in ('ui version string', 'version', 'item version', 'record version')), None)
+            mod_col = next((i for i, h in enumerate(heads) if h in ('modified', 'modified utc')), None)
             table['identity_columns'] = dict(url=url_col, item=id_col, version=ver_col, modified=mod_col)
             for r in records:
                 if r['sheet'] != sheet['name'] or r['table'] != table['index']:
@@ -154,7 +170,7 @@ def attach_identity(sheet_rows, sheets, records, cached=None):
                 site = lst = item = key_list = None
                 url_identity = None
                 if url_col is not None and url_col < len(row):
-                    url_identity = source_url_identity(row[url_col])
+                    url_identity = literal_source_record_url(row[url_col])
                     if url_identity:
                         site, lst, item = (url_identity[k] for k in ('site','list','item'))
                 if id_col is not None and id_col < len(row):

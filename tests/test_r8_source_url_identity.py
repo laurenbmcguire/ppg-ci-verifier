@@ -22,6 +22,37 @@ class SourceURLIdentity(unittest.TestCase):
             lambda r,s:r[0]['source'].update(item='2'),
             lambda r,s:r[0]['source'].pop('url')):
             records,snap=self.url_records();mutate(records,snap);self.assertFalse(compare(records,snap)['verified'])
+    def test_generated_literal_source_record_link_is_bound_without_evaluating_formula(self):
+        url = 'https://tenant.sharepoint.com/sites/Plant/Lists/Data/DispForm.aspx?ID=1'
+        rows = [('Source record', 'Source item ID', 'Record version', 'Modified UTC'),
+                ('=HYPERLINK("' + url + '","Source record")', 1, '3.0', '2026-11-07T12:00:00Z')]
+        sheets = [dict(name='Detail', role='records', tables=[dict(header_row=1,index=0)])]
+        records = [dict(sheet='Detail', table=0, row=2)]
+        sheet_roles.attach_identity({'Detail':rows}, sheets, records)
+        source = records[0]['source']
+        self.assertEqual(source['url'], url)
+        self.assertEqual(source['version'], '3.0')
+        self.assertEqual(source['modified'], '2026-11-07T12:00:00Z')
+        self.assertEqual(sheet_roles.bound_source_key(source), ('url','https://tenant.sharepoint.com','/sites/plant/lists/data','1'))
+        real,snap=self.url_records()
+        real[0]['source']=source
+        self.assertTrue(compare(real,snap)['verified'])
+        # Source ID conflict and foreign origin never pass the existing exact list check.
+        real[0]['source']=dict(source,item='2')
+        self.assertFalse(compare(real,snap)['verified'])
+        real[0]['source']=dict(source,url=url.replace('tenant.','other.'))
+        self.assertFalse(compare(real,snap)['verified'])
+    def test_source_formula_must_be_two_literals_and_exact_url(self):
+        url = 'https://tenant.sharepoint.com/sites/Plant/Lists/Data/DispForm.aspx?ID=1'
+        for value in ('=HYPERLINK(A1,"Source")', '=HYPERLINK("' + url + '"&A1,"Source")',
+                      '=IF(TRUE,HYPERLINK("' + url + '","Source"),"")',
+                      '=HYPERLINK("' + url + '",A1)', '=HYPERLINK("' + url + '#fragment","Source")',
+                      '=HYPERLINK("' + url + '","Source")&A1',
+                      '=HYPERLINK("https://evil.invalid/?url=' + url + '","Source")'):
+            with self.subTest(value=value):
+                self.assertIsNone(sheet_roles.literal_source_record_url(value))
+        self.assertEqual(sheet_roles.literal_source_record_url(url)['item'],'1')
+
     def test_embedded_urls_fragments_credentials_and_encoded_paths_rejected(self):
         base='https://tenant.sharepoint.com/sites/Plant/Lists/Data/1_.000'
         for url in ('text '+base, 'https://evil.test/?url='+base,base+'#fragment',base.replace('https://','https://user@'),
