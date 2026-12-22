@@ -2,6 +2,8 @@
 (() => {
   // ---------------------------------------------------------------- helpers
   const $ = id => document.getElementById(id);
+  // Temporary test branch: it shares the live report store. Never persist background changes.
+  const sharedStoreTestPreview = true;
   // an optional part that is empty (null/false) is left out, never printed as the word "null"
   for (const name of ['replaceChildren', 'append']) {
     const real = Element.prototype[name];
@@ -146,7 +148,7 @@
   // Reports last checked with older checks are checked again by themselves while the list is open: newest first,
   // one at a time, a few per visit, and never while a report is open or another step is running.
   async function queueAutoRecheck() {
-    if (state.queueRechecking) return;
+    if ((typeof sharedStoreTestPreview !== 'undefined' && sharedStoreTestPreview) || state.queueRechecking) return;
     state.queueRechecking = true; state.queueRechecked ||= new Set();
     try {
       for (let n = 0; n < 80; n++) {   // every out-of-date report, one after another, so finished ones return to Done by themselves
@@ -2147,7 +2149,7 @@
     else if (st.next !== 'recheck') { const nextStep = fdNextStep(r, st); if (nextStep) body.append(nextStep); }
     const cov = r.review.coverage || {}, dc = r.review.decisions || {};
     // Every error in the report is reviewed: a saved check that listed fewer than it found is checked again once, by itself.
-    if ((cov.truncated || cov.not_listed || r.internal_check_status === 'outdated_checks_require_recheck') && !r.approval && !(r.sent || []).some(x => x.sent)) {
+    if (!(typeof sharedStoreTestPreview !== 'undefined' && sharedStoreTestPreview) && (cov.truncated || cov.not_listed || r.internal_check_status === 'outdated_checks_require_recheck') && !r.approval && !(r.sent || []).some(x => x.sent)) {
       state.fdAutoRecheck ||= {};
       if (!state.fdAutoRecheck[r.file_hash] && !state.fdAutoRecheckWaiting) { state.fdAutoRecheckWaiting = true; let tries = 0; const attempt = () => {
         if (state.report !== r || state.fdAutoRecheck[r.file_hash]) { state.fdAutoRecheckWaiting = false; return; }
@@ -2323,7 +2325,7 @@
   // for and that is not a serious error is left as written (recorded as ignored, with the reason, and can be reopened).
   // Serious errors are never set aside automatically: they stay in the list for a person. With the automatic switch off,
   // the result box with its choices is shown instead.
-  const fdAutoMode = () => typeof store !== 'undefined' && store.get('rd-auto-tidy', true) !== false;
+  const fdAutoMode = () => !(typeof sharedStoreTestPreview !== 'undefined' && sharedStoreTestPreview) && typeof store !== 'undefined' && store.get('rd-auto-tidy', true) !== false;
   // Fix with AI is always there to click. When it cannot start this second it waits for the report to finish getting
   // ready, and when there is nothing it can do it says why in plain words, instead of being greyed out or missing.
   async function fdAIStart(scope, opts = {}) {
@@ -3473,7 +3475,7 @@
   }
   // Every report is compared with SharePoint when it is opened: once per version, without a click. Reading only.
   function fdAutoReconcile(r) {
-    if (!r || versionReadOnly(r)) return false;
+    if ((typeof sharedStoreTestPreview !== 'undefined' && sharedStoreTestPreview) || !r || versionReadOnly(r)) return false;
     const rec = r.source_reconciliation || {}, bound = rec.bound_to || {}, sp = r.review?.sharepoint || {};
     const fresh = !rec.stale && bound.file_hash === r.file_hash && !!bound.checker_version && bound.checker_version === r.checker_version && !!rec.snapshot_id && sp.status && sp.status !== 'stale';
     state.fdAutoSP ||= {};
@@ -4021,7 +4023,7 @@
   const fdTidyOnly = it => !!it.fix && !!fmtKind(it.fix) && it.selectable && ['open', 'selected'].includes(it.state) && !it.own && !it.previous && it.proposed === it.fix.after;
   async function fdAutoTidy(report) {
     state.fdAutoTidied ||= {};
-    if (!report || state.report !== report || versionReadOnly(report) || state.fdAutoTidied[report.file_hash] || state.fdAIRun?.running || store.get('rd-auto-tidy', true) === false) return;
+    if ((typeof sharedStoreTestPreview !== 'undefined' && sharedStoreTestPreview) || !report || state.report !== report || versionReadOnly(report) || state.fdAutoTidied[report.file_hash] || state.fdAIRun?.running || store.get('rd-auto-tidy', true) === false) return;
     let tidy;
     try { if (state.report.review?.page?.complete === false) return; const cells = new Map(); const kept = fdProtectedCells(); for (const it of fdItems()) if (fdTidyOnly(it) && !kept(it.fix)) cells.set(JSON.stringify([it.sheet, it.cell]), it); tidy = [...cells.values()]; } catch (e) { return; }
     // No cell to clean, but the workbook's colours are a patchwork: save one copy with only the look tidied.
