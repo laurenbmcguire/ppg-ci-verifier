@@ -825,9 +825,9 @@ class handler(BaseHTTPRequestHandler):
                     with self.store().session() as directory:
                         inbox = SpreadsheetInbox(directory)
                         filename, raw, _ = template_export.for_download(inbox, inbox.get(file_hash), filename, raw)
-                if query.get('checked') != ['1']:
-                    # An ordinary download opens in Excel without its repair prompt; the stored version and the
-                    # exact checked copy are never altered.
+                if query.get('checked') != ['1'] and query.get('as') != ['stored']:
+                    # The optional formatted export can be repaired for Excel. Stored and checked
+                    # downloads preserve every byte of the selected version.
                     from hosting.xlsx_repair import excel_safe
                     raw = excel_safe(filename, raw)
                 safe = re.sub(r'[^A-Za-z0-9 ._()-]', '_', filename)[:180] or 'report'

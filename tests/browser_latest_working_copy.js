@@ -13,8 +13,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core');
   assert.match(await page.locator('#sheet-block').innerText(),/third/);
   for(const hash of [c.a,c.b]){
    await open(hash+'&history=1');await readonly();await page.locator('.readonly-sheet table').waitFor();
-   assert.equal(await page.getByRole('link',{name:'Download this original version',exact:true}).getAttribute('href'),'/api/spreadsheets/download?id='+hash);
-   const response=await context.request.get(base+'/api/spreadsheets/download?id='+hash);assert.equal(response.status(),200);assert.equal(crypto.createHash('sha256').update(await response.body()).digest('hex'),c.sha[hash]);
+   assert.equal(await page.getByRole('link',{name:'Download this original version',exact:true}).getAttribute('href'),'/api/spreadsheets/download?id='+hash+'&as=stored');
+   const response=await context.request.get(base+'/api/spreadsheets/download?id='+hash+'&as=stored');assert.equal(response.status(),200);assert.equal(crypto.createHash('sha256').update(await response.body()).digest('hex'),c.sha[hash]);
    await page.getByRole('link',{name:'Return to working copy',exact:true}).click();await page.waitForURL('**#r='+c.c);await page.locator('.fd-head').waitFor();
    await page.goBack();await readonly();assert.equal(new URL(page.url()).hash,'#r='+hash+'&history=1');
    await page.goForward();await page.locator('.fd-head').waitFor();assert.equal(new URL(page.url()).hash,'#r='+c.c);

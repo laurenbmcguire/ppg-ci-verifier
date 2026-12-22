@@ -77,7 +77,7 @@ const server = http.createServer((req, res) => {
       await open('ready'); await button().waitFor();
       assert.match(await page.locator('#fd-checked-copy').innerText(), /0 remaining detected errors/);
       assert.match(await page.locator('.fd-saved-summary').innerText(), /Original preserved/);
-      const ordinary = await page.locator(`a[href="/api/spreadsheets/download?id=${HASH}"]`).count(); assert.ok(ordinary > 0);
+      const ordinary = await page.locator(`a[href="/api/spreadsheets/download?id=${HASH}&as=stored"]`).count(); assert.ok(ordinary > 0);
       await page.locator('#fd-checked-copy').scrollIntoViewIfNeeded();
       await page.screenshot({path: path.join(EVIDENCE, `checked-copy-ready-${width}.png`), fullPage: true});
       const start = requests.length;

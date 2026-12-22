@@ -62,7 +62,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core');
     console.log(JSON.stringify({passed:true,mode,width,existing_version_three_opened:true,starting_version_reopened:true,no_new_write:true,requested_changes_separate_from_history:true}));return;
    }
    assert.match(text,/All 2 changes are applied and saved/);
-   assert.equal(await page.locator('#fd-aidone a[download]').getAttribute('href'),'/api/spreadsheets/download?id='+receipt.item.file_hash);
+   assert.equal(await page.locator('#fd-aidone a[download]').getAttribute('href'),'/api/spreadsheets/download?id='+receipt.item.file_hash+'&as=stored');
   }
   assert.equal(writes.length,1);assert.equal(proposals.length,1);
   assert.equal(writes[0].expected_check_hash,proposals[0].expected_check_hash);

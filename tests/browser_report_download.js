@@ -52,6 +52,7 @@ async function main() {
     }
     if (url.pathname !== '/api/spreadsheets/download') return res.writeHead(404).end();
     const id = url.searchParams.get('id');
+    assert.equal(url.searchParams.get('as'), 'stored');
     requests.push(id);
     if (returnHtml) return res.writeHead(200, {'Content-Type':'text/html'}).end('<h1>Sign in</h1>');
     const corrected = id === 'b'.repeat(64);

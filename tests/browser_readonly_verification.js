@@ -76,7 +76,7 @@ const resolver=id=>({requested_hash:id,working_hash:id,status:id===A?'unavailabl
   if(process.env.READONLY_SCREENSHOT_DIR)await page.screenshot({path:process.env.READONLY_SCREENSHOT_DIR+'/readonly-'+width+'.png',fullPage:true});
   for(const [id,reason] of [[B,'Historical'],[C,'approved'],[D,'sent'],[E,'sending']]){
    await open(id,id===B);assert.match(await page.locator('.fd-readonly-notice').innerText(),new RegExp(reason));
-   assert.equal(await page.getByRole('link',{name:'Download this original version',exact:true}).getAttribute('href'),'/api/spreadsheets/download?id='+id);
+   assert.equal(await page.getByRole('link',{name:'Download this original version',exact:true}).getAttribute('href'),'/api/spreadsheets/download?id='+id+'&as=stored');
    await page.getByRole('button',{name:'History',exact:true}).click();assert.equal(await page.getByRole('button',{name:'Undo',exact:true}).count(),0);
    await page.getByRole('button',{name:'Sources',exact:true}).click();assert.equal(await page.getByRole('button',{name:'Confirm source columns',exact:true}).count(),0);assert.doesNotMatch(await page.locator('.fd-utility').innerText(),/Checking SharePoint|Waiting for SharePoint|Refreshing SharePoint/);
   }
@@ -86,8 +86,8 @@ const resolver=id=>({requested_hash:id,working_hash:id,status:id===A?'unavailabl
   await page.getByLabel('Saved sheet').selectOption('Other');await page.getByRole('button',{name:'Retry saved sheet',exact:true}).waitFor();
   assert.match(await page.locator('.readonly-sheet [role=alert]').innerText(),/Synthetic sheet unavailable/);await page.getByRole('button',{name:'Retry saved sheet',exact:true}).click();await page.getByLabel('Saved spreadsheet: Other (read-only)',{exact:true}).waitFor();
   await page.getByLabel('Saved sheet').selectOption('Slow');await page.evaluate(hash=>{location.hash='r='+hash+'&history=1'},B);await page.waitForTimeout(500);
-  assert.equal(await page.getByRole('link',{name:'Download this original version',exact:true}).getAttribute('href'),'/api/spreadsheets/download?id='+B);assert.doesNotMatch(await page.locator('.readonly-sheet').innerText(),/Slow row/);
-  await page.goBack();await page.waitForTimeout(500);assert.equal(await page.getByRole('link',{name:'Download this original version',exact:true}).getAttribute('href'),'/api/spreadsheets/download?id='+A);
+  assert.equal(await page.getByRole('link',{name:'Download this original version',exact:true}).getAttribute('href'),'/api/spreadsheets/download?id='+B+'&as=stored');assert.doesNotMatch(await page.locator('.readonly-sheet').innerText(),/Slow row/);
+  await page.goBack();await page.waitForTimeout(500);assert.equal(await page.getByRole('link',{name:'Download this original version',exact:true}).getAttribute('href'),'/api/spreadsheets/download?id='+A+'&as=stored');
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);results.push({width,findings_reachable:seen.size,exact_download:true,readonly_views:5,stale_sheet_ignored:true});await context.close();
  }}finally{await browser.close();await new Promise(r=>server.close(r));}
  assert.deepEqual(unexpected,[]);assert.equal(JSON.stringify(reports),snapshot);assert.ok(requests.filter(x=>x.method==='POST').every(x=>['/api/clients','/api/spreadsheets/sheet'].includes(x.path)));

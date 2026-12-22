@@ -12,7 +12,7 @@ const path=require('node:path');
  try {
   for(const c of cases){
    await page.goto(base+'/app?synthetic_case='+c.name+'#r='+c.hash,{waitUntil:'networkidle'});
-   await page.locator('.fd-head .fd-actions > a[download][href="/api/spreadsheets/download?id='+c.hash+'"]').waitFor();
+   await page.locator('.fd-head .fd-actions > a[download][href="/api/spreadsheets/download?id='+c.hash+'&as=stored"]').waitFor();
    if(width<900&&!await page.locator('body').evaluate(el=>el.classList.contains('fd-panel-open')))await page.locator('.fd-mobile-panel').click();
    await page.locator('#fd-open-review:enabled').click();
    const dialog=page.locator('.fd-review-dialog');

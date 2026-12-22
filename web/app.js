@@ -674,7 +674,7 @@
       h('div', {class: 'fd-actions'}, h('span', {class: 'fd-status amber'}, icon('lock', 16), 'Read-only'),
         /^[0-9a-f]{64}$/.test(v.working_hash || '') && v.working_hash !== r.file_hash ? h('a', {class: 'btn primary', id: 'fd-back-to-working', href: '#r=' + v.working_hash}, 'Back to the fixed version') : null,
         sharePointUrl(r) ? h('a', {class: 'btn', href: sharePointUrl(r), target: '_blank', rel: 'noopener'}, 'Open SharePoint data') : null,
-        h('a', {class: 'btn', href: '/api/spreadsheets/download?id=' + r.file_hash, download: r.filename}, 'Download this original version')));
+        h('a', {class: 'btn', href: '/api/spreadsheets/download?id=' + r.file_hash + '&as=stored', download: r.filename}, 'Download this original version')));
     const notice = h('section', {class: 'fd-readonly-notice', role: 'status'}, h('b', {}, reason), h('p', {}, locked),
       h('p', {}, 'Saved checks are shown for inspection. Opening this view does not complete verification or authorize release.'), fdHistoryRecovery(r),
       v.status !== 'unavailable' && (v.historical || v.status !== 'current') ? h('a', {class: 'btn', href: '#r=' + r.file_hash}, 'Return to working copy') : null);
@@ -1893,7 +1893,7 @@
   }
   // Download the exact selected version through the existing authenticated download endpoint.
   function reportDownloadHref(r) {
-    return '/api/spreadsheets/download?id=' + encodeURIComponent(r.file_hash);
+    return '/api/spreadsheets/download?id=' + encodeURIComponent(r.file_hash) + '&as=stored';
   }
   async function saveReportDownload(r) {
     if (!r?.filename || !/^[a-f0-9]{64}$/.test(r.file_hash || '')) throw new Error('Open a saved report version first.');
@@ -1979,7 +1979,8 @@
         h('button', {type: 'button', onclick: e => { close(e); copyClientSummary(); }}, 'Copy client summary for an email'),
         h('button', {type: 'button', onclick: e => { close(e); makeChangeSummary(); }}, 'Change summary (PDF)'),
         r.filename.toLowerCase().endsWith('.xlsx') ? h('button', {type: 'button', onclick: e => { close(e); downloadWithPhotos(r); }}, 'Download with SharePoint photos') : null,
-        h('a', {href: '/api/spreadsheets/download?id=' + r.file_hash, download: r.filename, onclick: close}, `Download this version (v${revisionOf(r)})`),
+        h('a', {href: '/api/spreadsheets/download?id=' + r.file_hash + '&as=stored', download: r.filename, onclick: close}, `Download this version (v${revisionOf(r)})`),
+        r.filename.toLowerCase().endsWith('.xlsx') ? h('a', {href: '/api/spreadsheets/download?id=' + r.file_hash, download: r.filename, onclick: close}, 'Download formatted PPG copy') : null,
         r.approval && rv.approval_current ? h('button', {type: 'button', onclick: e => { close(e); openSend(); }}, 'Approval details…') : null));
     const crumb = [a.client || h('em', {}, 'Client not settled'), rv.job || r.filename, rv.day ? shortDay(rv.day) : 'No business date'];
     const recordsChecked = fdSourceSummary(r);
@@ -1996,7 +1997,7 @@
             `Fields checked: ${sp.fields_checked.join(', ')}${(sp.fields_not_checked || []).length ? ` · not checked: ${sp.fields_not_checked.join(', ')}` : ''}`) : null)),
       h('div', {class: 'fd-actions'},
         (shown => h('div', {class: `fd-status fd-global-status ${shown.tone}`, role: 'status', title: shown.why || null}, icon(shown.icon, 16), h('span', {}, shown.text)))(fdShown(st)),
-        more, h('a', {class: 'btn', href: '/api/spreadsheets/download?id=' + r.file_hash, download: r.filename}, 'Download this version')));
+        more, h('a', {class: 'btn', href: '/api/spreadsheets/download?id=' + r.file_hash + '&as=stored', download: r.filename}, 'Download this version')));
     const metrics = fdMetrics(r);
     const rail = fdReportRail();
     let main;
@@ -2803,7 +2804,7 @@
       h('div', {class: 'fd-modalacts'},
         report && run.reused ? h('a', {class: 'btn', href: '#r=' + report.file_hash, onclick: close}, 'Open working copy') : null,
         run.originalHash ? h('a', {class: 'btn', href: '#r=' + run.originalHash + '&history=1', onclick: close}, `Open starting version ${run.from || 1}`) : null,
-        report && run.fixed ? h('a', {class: 'btn primary', href: '/api/spreadsheets/download?id=' + report.file_hash, download: report.filename}, 'Download updated report') : null,
+        report && run.fixed ? h('a', {class: 'btn primary', href: '/api/spreadsheets/download?id=' + report.file_hash + '&as=stored', download: report.filename}, 'Download updated report') : null,
         typeof sharePointUrl === 'function' && sharePointUrl(report || state.report) ? h('a', {class: 'btn', href: sharePointUrl(report || state.report), target: '_blank', rel: 'noopener'}, 'Open SharePoint data') : null,
         h('button', {type: 'button', class: 'btn', onclick: saveText}, 'Download summary'),
         h('button', {type: 'button', class: 'btn', onclick: close}, 'Close')));
@@ -2848,7 +2849,7 @@
         // What is left can be fixed by hand or ignored right here, without looking for the buttons further down.
         left ? h('button', {type: 'button', class: 'btn primary small', id: 'fd-revision-manual', onclick: () => { const open = fdItems().filter(it => ['open', 'selected', 'deferred', 'confirmed'].includes(it.state)); if (open.length) { state.fdAIRun = null; fdManualStart(open); } }}, 'Fix manually') : null,
         left ? h('button', {type: 'button', class: 'btn small', id: 'fd-revision-ignore', onclick: () => { const open = fdItems().filter(it => ['open', 'selected', 'deferred', 'confirmed'].includes(it.state)); if (open.length) fdReviewDialog(open, 'ignore'); }}, left === 1 ? 'Ignore it' : 'Ignore them') : null,
-        r && (run.fixed || tidied.length || run.look) ? h('a', {class: 'btn ' + (left ? '' : 'primary ') + 'small', href: '/api/spreadsheets/download?id=' + r.file_hash, download: r.filename}, 'Download fixed report') : null,
+        r && (run.fixed || tidied.length || run.look) ? h('a', {class: 'btn ' + (left ? '' : 'primary ') + 'small', href: '/api/spreadsheets/download?id=' + r.file_hash + '&as=stored', download: r.filename}, 'Download fixed report') : null,
         run.fixed || tidied.length ? h('button', {type: 'button', class: 'btn small', onclick: () => { state.fdView = 'history'; drawReport(); }}, 'View history') : null,
         dismiss));
   }
@@ -4319,7 +4320,7 @@
     const numbered = steps;
     const no = s => numbered.indexOf(s) + 1;
     // a fixed version can be downloaded right here, the moment the changes are saved
-    const dlFixed = r.fixed_from ? h('a', {class: 'btn dl-fixed', href: '/api/spreadsheets/download?id=' + hash, download: r.filename}, '⬇ Download the fixed version') : null;
+    const dlFixed = r.fixed_from ? h('a', {class: 'btn dl-fixed', href: '/api/spreadsheets/download?id=' + hash + '&as=stored', download: r.filename}, '⬇ Download the fixed version') : null;
     if (current?.panel) {
       const doneLine = steps.filter(s => s.done).map(s => s.title).join(' · ');
       slot.replaceChildren(h('section', {class: 'cleanoffer guide plan2wrap', 'aria-labelledby': 'clean-title'},
@@ -6226,7 +6227,7 @@
             kinds.length > 5 ? h('p', {class: 'quiet'}, `and ${kinds.length - 5} more kinds.`) : null,
             kinds.length < left.length ? h('p', {class: 'quiet'}, `Only ${plural(kinds.length, 'kind')} of issue, so each kind can be handled in one go.`) : null]; })())
         : h('p', {}, 'Check the totals, then approve when you are ready. Sending is paused.')),
-      data.fixed_from ? h('a', {class: 'btn dl-fixed', href: '/api/spreadsheets/download?id=' + hash, download: data.filename}, '⬇ Download the fixed version') : null,
+      data.fixed_from ? h('a', {class: 'btn dl-fixed', href: '/api/spreadsheets/download?id=' + hash + '&as=stored', download: data.filename}, '⬇ Download the fixed version') : null,
       h('div', {class: 'row'}, h('button', {type: 'button', class: 'btn', onclick: () => dialog.close()}, left.length ? 'Later' : 'Open report'),
         left.length ? h('button', {type: 'button', class: 'btn primary', onclick: async () => { await ready(); showSide('fixes'); document.querySelector('.workspace')?.scrollIntoView({behavior: 'smooth', block: 'start'}); }}, opts.afterAll ? "Review what's left" : 'Review them first') : null,
         left.length && !opts.afterAll ? h('button', {type: 'button', class: 'btn ' + (state.aiOn ? 'ai' : 'primary'), onclick: async () => { await ready(); showSide('fixes');

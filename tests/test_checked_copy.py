@@ -140,6 +140,16 @@ def test_actual_guarded_download_exact_filename_type_bytes_and_original():
             assert 'X-PPG-Checked-Copy' not in out[3]
 
 
+def test_stored_download_never_reformats_or_repairs(monkeypatch):
+    from hosting import xlsx_repair, template_export
+    def unexpected(*args):
+        pytest.fail('stored download must not transform selected bytes')
+    monkeypatch.setattr(xlsx_repair, 'excel_safe', unexpected)
+    monkeypatch.setattr(template_export, 'for_download', unexpected)
+    result = Handler('&as=stored').download()
+    assert result[:2] == (200, b'PK\x03\x04SYNTHETIC-EXACT-BYTES')
+
+
 def test_actual_guarded_download_denied_opaque():
     h = Handler(f'&checked=1&check={CHECK}'); h.allowed = False
     assert h.download() == (404, 'Report not found.')
