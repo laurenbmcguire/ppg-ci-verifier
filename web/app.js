@@ -1339,6 +1339,7 @@
     let category = error?.aiCategory || 'unconfirmed', reason;
     if (status === 401) { category = 'signin'; reason = 'Sign in before requesting suggestions.'; }
     else if (status === 403 || status === 404) { category = 'access'; reason = 'The application refused access to this report. Check access and reopen the report.'; }
+    else if (status === 409 && safe === 'Re-check this report before preparing suggestions.') { category = 'recheck'; reason = 'This report was checked with older rules. Recheck this report first, then review the updated findings.'; }
     else if (status === 409) { category = /source|SharePoint/i.test(safe) ? 'source' : 'stale'; reason = 'The application rejected this report or finding selection. Reload and review its current state before requesting suggestions.'; }
     else if (status) { category = 'server'; reason = 'The application could not complete the suggestion request (HTTP ' + status + '). Provider availability is unconfirmed.'; }
     else if (category === 'response') reason = 'The suggestion response could not be verified. No suggestions from this request were used.';
@@ -1354,6 +1355,9 @@
     if (!report || selectedReport != null && selectedReport !== report.file_hash || JSON.stringify(reviewBinding(report)) !== JSON.stringify(binding) || !scope.length || scope.length > 120 || scope.some(it => !it.fp || it.state !== 'open')) { notStarted(); return; }
     if ([...document.querySelectorAll('#side input:not([type="checkbox"]):not([type="radio"]), #side textarea, .fd-review-dialog textarea')].some(node => node.value !== node.defaultValue)) {
       toast('Finish or save your typed draft before requesting AI proposals. Your text is unchanged.', true); notStarted(); return;
+    }
+    if (report.internal_check_status === 'outdated_checks_require_recheck') {
+      view.failure(Object.assign(new Error('Re-check this report before preparing suggestions.'), {httpStatus: 409, aiCategory: 'recheck'})); return;
     }
     const controls = new Map();
     const operation = {owner: view.owner, cancel: () => {
@@ -2147,6 +2151,9 @@
     const approvalHolds = r.holds || []; // Advisory holds also exclude bulk selection and must remain inspectable.
     if (approvalHolds.length && st.next !== 'recheck') { const action = fdHoldAction(r, st); if (action) body.append(action); }
     else if (st.next !== 'recheck') { const nextStep = fdNextStep(r, st); if (nextStep) body.append(nextStep); }
+    else if (!versionReadOnly(r)) body.append(h('div', {class: 'fd-coverage', role: 'status'},
+      h('p', {}, 'These findings use older checks. Recheck this workbook before fixing or ignoring them.'),
+      h('button', {type: 'button', class: 'btn primary', disabled: fdBackgroundBusy() || !!state.aiProposalOperation, onclick: fdRecheckBeforeAI}, 'Recheck this report')));
     const cov = r.review.coverage || {}, dc = r.review.decisions || {};
     // Every error in the report is reviewed: a saved check that listed fewer than it found is checked again once, by itself.
     if (!(typeof sharedStoreTestPreview !== 'undefined' && sharedStoreTestPreview) && (cov.truncated || cov.not_listed || r.internal_check_status === 'outdated_checks_require_recheck') && !r.approval && !(r.sent || []).some(x => x.sent)) {
@@ -2328,10 +2335,32 @@
   const fdAutoMode = () => !(typeof sharedStoreTestPreview !== 'undefined' && sharedStoreTestPreview) && typeof store !== 'undefined' && store.get('rd-auto-tidy', true) !== false;
   // Fix with AI is always there to click. When it cannot start this second it waits for the report to finish getting
   // ready, and when there is nothing it can do it says why in plain words, instead of being greyed out or missing.
+  // An explicit AI action on an old check first refreshes that exact workbook.
+  // New rule versions can change the finding scope. Never submit the previous selections
+  // or silently broaden them after rechecking; let the reviewer see the new findings.
+  async function fdRecheckBeforeAI() {
+    const r = state.report;
+    if (!r || versionReadOnly(r)) return;
+    if (state.rechecking || state.busy || state.decisionPending || state.aiProposalOperation || state.fdAIRun?.running) {
+      toast('Wait for the current operation to finish, then recheck this report.'); return;
+    }
+    if (Object.keys(store.get(editsKey(), {}) || {}).length ||
+        [...document.querySelectorAll('#side input:not([type="checkbox"]):not([type="radio"]), #side textarea, .fd-review-dialog textarea, .fd-review-dialog input:not([type="checkbox"]):not([type="radio"])')].some(node => node.value !== node.defaultValue)) {
+      toast('Save or discard your typed changes before rechecking. Your draft is unchanged.', true); return;
+    }
+    document.querySelectorAll('dialog.fd-review-dialog[open]').forEach(d => d.close());
+    state.fdAIRun = null;
+    toast('Refreshing the checks for this exact report before AI can use them…');
+    const refreshed = await fdRecheck();
+    if (refreshed && state.report?.file_hash === r.file_hash && state.report.internal_check_status !== 'outdated_checks_require_recheck') {
+      toast('Checks refreshed. Review the current findings, then choose Fix with AI. The workbook has not changed.');
+    }
+  }
   async function fdAIStart(scope, opts = {}) {
     if (!state.report) return;
     if (versionReadOnly()) { toast('This saved version is read-only, so Dex cannot change it. Open the latest version of this report to use Fix with AI.'); return; }
     if (state.fdAIRun?.running) { toast('Dex is already working on this report.'); return; }
+    if (state.report.internal_check_status === 'outdated_checks_require_recheck') { await fdRecheckBeforeAI(); return; }
     const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     const notReady = () => !state.fixes || fdBackgroundBusy() || state.busy || state.rechecking || state.decisionPending || state.aiProposalOperation;
     if (notReady()) {
@@ -2456,6 +2485,7 @@
   // check runs afterwards on the fixed version.
   const fdActiveBusy = () => !!(state.fdTidying || state.fdReconciling || state.fdAutoRecheckWaiting || state.rechecking || state.busy || state.decisionPending);
   async function fdAIFixNow(scope, opts = {}) {
+    if (state.report?.internal_check_status === 'outdated_checks_require_recheck') { await fdRecheckBeforeAI(); return; }
     const keys = new Set(scope.map(it => it.key)), pause = ms => new Promise(r => setTimeout(r, ms));
     for (let attempt = 0; attempt < 3; attempt++) {
       const first = state.report; if (!first) return;
@@ -2884,7 +2914,9 @@
         h('p', {class: 'fd-hint'}, 'Stay on this page. The fixed report opens here when Dex is done.'));
     }
     if (run.summary && !run.error) return fdRevisionSummary(run, left, dismiss);
-    if (run.error) return h('div', {class: 'fd-airun bad', role: 'alert'}, h('p', {}, run.saveCommitted ? run.error : `AI fix did not finish: ${run.error}`), dismiss);
+    if (run.error) return h('div', {class: 'fd-airun bad', role: 'alert'}, h('p', {}, run.saveCommitted ? run.error : `AI fix did not finish: ${run.error}`),
+      !run.saveCommitted && run.category === 'recheck' && state.report?.file_hash === run.hash && !versionReadOnly(state.report) ?
+        h('button', {type: 'button', class: 'btn primary', onclick: fdRecheckBeforeAI}, 'Recheck this report') : null, dismiss);
     const plain = t => /report holds/i.test(t) ? 'This report is on hold (for example the client or SharePoint is not confirmed yet), so Dex is not allowed to change it.'
       : /source authority|source correction/i.test(t) ? 'This one depends on SharePoint, so Dex cannot decide the right value.'
       : /unambiguous editable cell|does not identify an editable cell/i.test(t) ? 'This error is about a whole row, not one cell, so it needs a person.'
@@ -3461,7 +3493,8 @@
       if (state.report !== report || state.selected !== hash) return;
       toast(out.reconciled ? 'Checked again, and SharePoint compared again.' : 'Checked again. Compare with SharePoint to verify it.');
       await openReport(hash, true); loadList();
-    } catch (e) { if (state.report === report) toast(e.message, true); }
+      return state.report?.file_hash === hash && state.report.internal_check_status !== 'outdated_checks_require_recheck';
+    } catch (e) { if (state.report === report) toast(e.message, true); return false; }
     finally {
       if (state.rechecking !== operation) return;
       state.fdLastBackground = Date.now();
@@ -3870,7 +3903,7 @@
         open === 0 ? savedDownloadLink(r, {class: 'btn' + (notCorrected ? '' : ' primary'), id: 'fd-download-top'}, r.fixed_from ? 'Download fixed report' : 'Download report') : null,
         // Change any cell by hand, whether or not it was flagged.
         // Fix with AI is offered on every report. With nothing open it says so instead of being hidden or greyed out.
-        h('button', {type: 'button', class: 'btn', id: 'fd-ai-any', onclick: () => fdAIStart(null, {everything: true})}, 'Fix with AI'),
+        h('button', {type: 'button', class: r.internal_check_status === 'outdated_checks_require_recheck' ? 'btn primary' : 'btn', id: 'fd-ai-any', onclick: () => fdAIStart(null, {everything: true})}, r.internal_check_status === 'outdated_checks_require_recheck' ? 'Recheck before AI fix' : 'Fix with AI'),
         !versionReadOnly(r) ? h('button', {type: 'button', class: 'btn', id: 'fd-edit-any', disabled: !state.fixes || fdBackgroundBusy() || !!state.fdAIRun?.running || null, onclick: () => fdFreeStart()}, 'Edit a cell manually') : null,
         h('button', {type: 'button', class: 'btn', id: 'fd-open-review', disabled: state.busy || state.rechecking || !state.fixes, onclick: () => fdReviewDialog()}, 'Review all possible errors')),
       fdFreeCard(),
