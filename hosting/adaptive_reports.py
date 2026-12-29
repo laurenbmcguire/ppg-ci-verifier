@@ -77,6 +77,8 @@ def field_for_header(value):
     raw_quantity = re.fullmatch(r'\s*(N?OK)\s*\(\s*raw\s*\)\s*', value, re.IGNORECASE)
     if raw_quantity:
         return 'rejected' if raw_quantity.group(1).lower() == 'nok' else 'certified'
+    if norm(header_text(value)) in ('raw reject quantity', 'raw nok'):
+        return 'rejected'
     words = norm(header_text(value)).split()
     if not words or len(words) > 12:
         return None
@@ -536,7 +538,7 @@ def inspect_adaptive(sources, base, cached=None, report_day=None, hidden=None, *
             result['limitations'].append('AI layout detection was not requested. Only locally recognized tables were checked; unrecognized rows remain unverified.')
     finding = Checker(result)
     from hosting import sheet_roles
-    result['dataset_selection'] = sheet_roles.select(sources, sheets, records, finding, cached)
+    result['dataset_selection'] = sheet_roles.select(sources, sheets, records, finding, cached, hidden)
 
     for sheet in sheets:
         if sheet.get('role') == 'photos':

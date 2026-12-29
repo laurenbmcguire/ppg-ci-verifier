@@ -129,12 +129,34 @@ def _headers(rows, header_row):
     return [(_norm(header_text(v)) if isinstance(v, str) else '') for v in rows[header_row - 1]]
 
 
-def sheet_role(name, rows, header_row, has_detail):
+def _is_template_audit(name, rows, header_row, hidden):
+    """Recognize the approved-template export's distinct audit ledger, not arbitrary hidden data.
+
+    The ledger remains visible to the verifier as a compared source copy. Its claimed source
+    receipt is not proof of source authenticity; external reconciliation remains required.
+    """
+    if name != '_Calc' or (hidden or {}).get(name, {}).get('state') not in ('hidden', 'veryHidden'):
+        return False
+    if len(rows) < 10 or header_row != 10:
+        return False
+    metadata = ('Template SHA256', 'Source scope', 'Source receipt SHA256', 'Capture time',
+                'Status', 'Observed rows', 'Source issue', 'Raw NOK null/absent rows')
+    if any(not rows[i] or rows[i][0] != label for i, label in enumerate(metadata)):
+        return False
+    if any(len(rows[i]) < 2 or not isinstance(rows[i][1], str) or not re.fullmatch(r'[0-9a-f]{64}', rows[i][1])
+           for i in (0, 2)):
+        return False
+    heads = set(_headers(rows, header_row))
+    return {'source id', 'version', 'native date', 'shift', 'inspected', 'recorded ok',
+            'raw nok', 'raw nok state', 'part', 'identifier', 'condition', 'source link'} <= heads
+
+
+def sheet_role(name, rows, header_row, has_detail, hidden=None):
     words = _norm(name).split()
     joined = ' '.join(words)
     if any(w in PHOTO_WORDS for w in words):
         return 'photos'
-    if joined in SOURCE_SHEET_NAMES:
+    if joined in SOURCE_SHEET_NAMES or _is_template_audit(name, rows, header_row, hidden):
         return 'source_export'
     heads = set(_headers(rows, header_row))
     if len(heads & SYSTEM_COLUMNS) >= 2:
@@ -155,7 +177,7 @@ def attach_identity(sheet_rows, sheets, records, cached=None):
             if url_col is None:   # any column whose values are SharePoint item links
                 first = rows[table['header_row']:table['header_row'] + 5] if table['header_row'] else []
                 url_col = next((i for i in range(len(heads)) if any(parse_source_url(r[i]) for r in first if i < len(r))), None)
-            id_col = next((i for i, h in enumerate(heads) if h in ('source item id', 'sharepoint item id', 'list item id', 'item id', 'source id')), None)
+            id_col = next((i for i, h in enumerate(heads) if h in ('source item id', 'sharepoint item id', 'list item id', 'item id', 'source id', 'source item')), None)
             if id_col is None and sheet.get('role') == 'source_export':
                 id_col = next((i for i, h in enumerate(heads) if h == 'id'), None)
             # "Stable source key" is "<SharePoint list id>:<item id>" on reports built from the list.
@@ -206,7 +228,7 @@ def _item_key(r):
     return s['item'] if s else None
 
 
-def select(sources, sheets, records, finding, cached=None):
+def select(sources, sheets, records, finding, cached=None, hidden=None):
     """Assign roles, choose the authoritative record set and compare the other presentations with it.
     Records outside the authoritative set get table_kind 'summary', 'source_copy' or 'photo' so nothing
     downstream counts them. Returns the dataset_selection dict stored on the result."""
@@ -221,7 +243,7 @@ def select(sources, sheets, records, finding, cached=None):
             export_like[r['sheet']].append(r)
     for sheet in sheets:
         header = sheet['tables'][0]['header_row'] if sheet['tables'] else None
-        sheet['role'] = sheet_role(sheet['name'], sheet_rows.get(sheet['name'], []), header, bool(by_sheet.get(sheet['name'])))
+        sheet['role'] = sheet_role(sheet['name'], sheet_rows.get(sheet['name'], []), header, bool(by_sheet.get(sheet['name'])), hidden)
     for sheet in sheets:   # a raw SharePoint export is a source copy, never a reject log or production
         if sheet['role'] != 'source_export' and not by_sheet.get(sheet['name']) and export_like.get(sheet['name']):
             heads = set(_headers(sheet_rows.get(sheet['name'], []), sheet['tables'][0]['header_row'] if sheet['tables'] else None))
