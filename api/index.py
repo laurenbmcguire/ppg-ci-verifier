@@ -182,12 +182,14 @@ class handler(BaseHTTPRequestHandler):
         except Exception:
             debug_log(); working = dict(status='unavailable')
         checked_copy = completion(data, rv, holds, working)
+        from hosting.check_catalog import for_report
+        check_catalog = for_report(data, rv, checked_copy)
         # counts, holds and approval use every finding; the list itself is sent in pages so a very large report still opens
         page = review_page_size()
         rv['page'] = dict(size=page, issues_total=len(rv.get('issues') or []), dismissed_total=len(rv.get('dismissed') or []), binding=findings_binding(data, rv))
         rv['issues'], rv['dismissed'] = (rv.get('issues') or [])[:page], (rv.get('dismissed') or [])[:page]
         rv['page'].update(issues_returned=len(rv['issues']), dismissed_returned=len(rv['dismissed']))
-        return dict(data, review=rv, checked_copy=checked_copy, other_days=repeats, built=inbox.setting(f'built|{file_hash}', None), assignment=assignment, holds=holds,
+        return dict(data, review=rv, checked_copy=checked_copy, check_catalog=check_catalog, other_days=repeats, built=inbox.setting(f'built|{file_hash}', None), assignment=assignment, holds=holds,
                     sp_job=sharepoint_jobs.lookup(rv.get('job'), inbox.setting(sharepoint_jobs.KEY)))
 
     def can_stored_report(self, inbox, item):

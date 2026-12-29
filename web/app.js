@@ -711,7 +711,7 @@
       const coverage = rv.coverage || {};
       const findings = h('aside', {class: 'fd-aside fd-readonly-findings', 'aria-label': 'Recorded findings'},
         h('header', {class: 'fd-apphead'}, h('h2', {}, 'Verification App'), h('p', {class: 'fd-errcount'}, `${count} recorded findings`)),
-        h('div', {class: 'sidebody'}, h('p', {class: 'fd-hint'}, 'Grouped by rule, sheet, severity and saved status. Set-aside findings and AI recommendations are not corrections.'),
+        fdCheckCatalog(r), h('div', {class: 'sidebody'}, h('p', {class: 'fd-hint'}, 'Grouped by rule, sheet, severity and saved status. Set-aside findings and AI recommendations are not corrections.'),
           coverage.truncated || coverage.not_listed || rv.page?.complete === false || outdated(r) ? h('p', {class: 'fd-coverage', role: 'note'}, 'Saved check coverage is incomplete or out of date. This list cannot establish complete verification.') : null,
           !count ? h('p', {}, 'No findings listed in this saved check. Review source evidence and holds before relying on this report.') : null,
           ...groups.map(g => fdHistoryGroup(g, {finding: true, notice: 'Saved finding status only. No decisions or changes can be made in this view.', renderEntry: x => [
@@ -3824,6 +3824,20 @@
   const myName = () => store.get('rd-approver', '') || (state.me?.user && !state.me.user.virtual ? state.me.user.name || state.me.user.email || '' : '');
   const reviewedSet = () => new Set(store.get('rd-reviewed:' + state.report.file_hash, []));
   function showSide(tab) { if (tab === 'facts') tab = 'fixes'; if (state.sideTab !== tab) { state.sideTab = tab; drawSide(); } }
+  // The original check catalog, visible next to the workbook. No API calls or report mutations.
+  function fdCheckCatalog(r) {
+    const groups = Array.isArray(r.check_catalog) ? r.check_catalog : [];
+    const panel = h('details', {class: 'fd-check-catalog', 'aria-label': 'Verification checklist', open: state.fdChecklistOpen !== false || null});
+    panel.ontoggle = () => { state.fdChecklistOpen = panel.open; };
+    panel.append(h('summary', {}, 'What the verifier checks', h('small', {}, groups.length ? ' · ' + groups.reduce((n, x) => n + (x.items || []).length, 0) + ' checks and safeguards' : ' · View checklist')),
+      h('p', {class: 'fd-hint'}, 'Recorded results are for this saved version. Not checked, incomplete or stale evidence is not a pass; these are check categories, not individual pass certificates.'),
+      groups.length ? groups.map(g => h('details', {class: 'fd-check-card'},
+        h('summary', {}, h('b', {}, g.title), h('span', {class: 'fd-check-status'}, ' · ' + (g.status || 'Not established'))),
+        h('p', {class: 'fd-hint'}, g.evidence || g.when),
+        h('ul', {}, (g.items || []).map(t => h('li', {}, t))))) : h('p', {}, 'The check catalog was not returned with this saved report. Reload the current version or open Checks & shifts.'),
+      h('a', {class: 'linkish', href: '#checks'}, 'Full check catalog and custom rules'));
+    return panel;
+  }
   function drawSideTabs() {
     const bar = $('sidetabs'); if (!bar || !state.report) return;
     const done = reviewedSet(), open = walkIssues().filter(i => !done.has(i.key)).length, tab = state.sideTab;
@@ -3865,7 +3879,7 @@
         h('div', {class: 'fd-progress fd-progress-moving', role: 'progressbar', 'aria-label': 'Formatting clean-up progress'}, h('div', {class: 'fd-progress-bar'})),
         h('p', {class: 'fd-hint'}, 'This takes up to a minute. The buttons below turn on when it is saved.'))
         : state.fdAIRun?.hash === r.file_hash && fdAutoMode() ? fdAIRunBanner(state.fdAIRun, open ?? 0) : null,
-      fdReportSummary(r), fdComparison(r), h('div', {class: 'sidetabs', id: 'sidetabs', role: 'tablist'}), body);
+      fdReportSummary(r), fdCheckCatalog(r), fdComparison(r), h('div', {class: 'sidetabs', id: 'sidetabs', role: 'tablist'}), body);
     drawSideTabs();
     if (tab === 'fixes') {
       fdCorrections(body);

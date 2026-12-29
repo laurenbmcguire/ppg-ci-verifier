@@ -1864,3 +1864,14 @@ body[data-page=reports]:not(.viewing) .queue{position:static;max-height:none;min
 #fd-refresh-note{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:60;background:#17352b;color:#fff;border-radius:999px;padding:6px 14px;font-size:.9rem;box-shadow:0 4px 14px rgba(0,0,0,.18);display:flex;align-items:center;gap:6px}
 #side>.fd-free{margin:10px 14px}.fd-free .fd-fixed-list li{overflow-wrap:anywhere;white-space:pre-wrap}.fd-free .fd-manual-input{width:100%}
 .fd-free .fd-manual-form{display:block}.fd-free .fd-manual-form p{margin:0 0 6px}.fd-free .fd-manual-input{display:block;width:100%;box-sizing:border-box;margin:4px 0 10px;min-height:40px}
+
+.fd-check-catalog{padding:10px 16px;border-bottom:1px solid var(--line,#ddd);font-size:13px}
+.fd-check-catalog>summary{font-weight:700;cursor:pointer;line-height:1.5}
+.fd-check-catalog>summary small{font-weight:400;color:var(--muted,#61736d)}
+.fd-check-card{margin:8px 0;padding:9px 10px;border:1px solid var(--line,#ddd);border-radius:7px;background:var(--surface,#fff)}
+.fd-check-card h3{font-size:13px;margin:0 0 4px}
+.fd-check-card p{margin:4px 0;line-height:1.4}
+.fd-check-status{font-weight:600;color:#855409}
+.fd-check-card ul{margin:5px 0;padding-left:18px;line-height:1.45}
+.fd-check-card li{margin:4px 0}
+.fd-check-card>summary{cursor:pointer;line-height:1.45}.fd-check-card>summary .fd-check-status{font-size:12px}
